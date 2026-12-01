@@ -125,27 +125,27 @@ _TEHSIL_DATA_ALLOWED_VALUES: dict[str, str] = {
 }
 
 _WATERBODY_FIELDS: dict[str, str] = {
-    "UID": "id (unique waterbody identifier; pass as uid to get_waterbody_data)",
-    "MWS_UID": "id (micro-watershed identifier)",
-    "waterbody_name": "name",
-    "water": "flag (detected surface water)",
-    "sum": METADATA_FIELD_UNITS.get("sum", "ha") + " (waterbody surface area)",
-    "zoi": METADATA_FIELD_UNITS.get("zoi", "count") + " (zone of influence feature count)",
+    "UID": "id (unique waterbody identifier; pass as uid to get_waterbody_data or get_waterbody_geometries)",
+    "mws_uid_list": "id (pipe-separated micro-watershed IDs intersecting this waterbody)",
+    "water_body_name": "name",
+    "area_ored": METADATA_FIELD_UNITS.get("area_ored", "ha") + " (waterbody maximum surface area)",
+    "zoi_radius": METADATA_FIELD_UNITS.get("zoi_radius", "m") + " (zone of influence buffer radius)",
     "zoi_area": METADATA_FIELD_UNITS.get("zoi_area", "ha") + " (zone of influence area)",
+    "total_cropable_area_ever_hydroyear": "ha (in metadata)",
+    "area": "ha (annual surface water extent in annual)",
+    "k": "% (annual Kharif waterbody extent in annual)",
+    "kr": "% (annual Kharif+Rabi waterbody extent in annual)",
+    "krz": "% (annual Kharif+Rabi+Zaid waterbody extent in annual)",
     "cropping_intensity": (
         ANNUAL_METRIC_UNITS.get("cropping_intensity", "ratio")
-        + " (inside zoi_properties; 1.0 = single-cropped, 2.0 = double-cropped, 3.0 = triple-cropped)"
-    ),
-    "total_cropable_area_ever_hydroyear": (
-        ANNUAL_METRIC_UNITS.get("total_cropable_area_ever_hydroyear", "ha")
-        + " (inside zoi_properties)"
+        + " (in annual; 1.0 = single-cropped, 2.0 = double-cropped, 3.0 = triple-cropped)"
     ),
 }
 
 _MWS_DATA_FIELD_VALUES: dict[str, str] = {
-    "et": "Evapotranspiration (mm per ~15-day fortnight)",
-    "runoff": "Surface runoff (mm per ~15-day fortnight)",
-    "precipitation": "Precipitation / rainfall (mm per ~15-day fortnight)",
+    "et": "Evapotranspiration (mm per 14-day fortnight)",
+    "runoff": "Surface runoff (mm per 14-day fortnight)",
+    "precipitation": "Precipitation / rainfall (mm per 14-day fortnight)",
 }
 
 _TREND_AND_FLAG_LEGENDS: dict[str, dict[str, str]] = {
@@ -311,10 +311,10 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         },
         response_summary=(
             "v2 envelope {status, error_message, data} with data.metadata, "
-            "data.fortnight (aligned ~15-day arrays), and data.fortnight_units."
+            "data.fortnight (aligned 14-day arrays), and data.fortnight_units."
         ),
         response_fields={
-            "time": "iso8601 (15_days time step)",
+            "time": "iso8601 (14_days time step)",
             "et": "mm (evapotranspiration)",
             "runoff": "mm (surface runoff)",
             "precipitation": "mm (rainfall)",
@@ -359,7 +359,8 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
     PublicAPI(
         "get_generated_layer_urls",
         "/api/v2/get_generated_layer_urls/",
-        "GeoServer layer URLs (WFS/WCS) for one tehsil. Open layer_url in QGIS.",
+        "Layer URLs for one tehsil from GeoServer (WFS/WCS) or signed local download URLs "
+        "(see source, delivery, format, expires_at). Open layer_url in QGIS or download directly.",
         ("state", "district", "tehsil"),
         parameter_specs=(_STATE_REQ, _DISTRICT_REQ, _TEHSIL_REQ),
         example_call={
@@ -372,7 +373,8 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         },
         response_summary=(
             "v2 envelope {status, error_message, data} with data.layers "
-            "(list of GeoServer layer records) and data.layer_field_units."
+            "(list of GeoServer WFS/WCS or signed local download layer records including "
+            "source, delivery, format, and expires_at when applicable) and data.layer_field_units."
         ),
         response_fields=dict(GENERATED_LAYER_FIELD_UNITS),
     ),
@@ -529,6 +531,66 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "as get_waterbodies_data_by_admin."
         ),
         response_fields=dict(_WATERBODY_FIELDS),
+    ),
+    PublicAPI(
+        "get_waterbody_geometries",
+        "/api/v2/get_waterbody_geometries/",
+        "Waterbody or Zone-of-Influence (ZOI) polygons for one tehsil, as a GeoJSON FeatureCollection. "
+        "Pass optional uid for a single waterbody and layer=waterbody (default) or layer=zoi. "
+        "Returns properties/IDs and bounding boxes by default; pass include_geometry=true on call_public_api for full shapes.",
+        ("state", "district", "tehsil", "uid", "layer"),
+        parameter_specs=(
+            _STATE_REQ,
+            _DISTRICT_REQ,
+            _TEHSIL_REQ,
+            ParameterSpec(
+                name="uid",
+                type="string",
+                required=False,
+                description="Optional waterbody UID (from get_waterbodies_data_by_admin) to fetch a single polygon.",
+                example="1132021",
+            ),
+            ParameterSpec(
+                name="layer",
+                type="string",
+                required=False,
+                description="Geometry layer to return: 'waterbody' (default) or 'zoi' (zone of influence buffer).",
+                example="waterbody",
+                allowed_values={
+                    "waterbody": "Waterbody surface polygons (default)",
+                    "zoi": "Zone of influence (ZOI) buffer polygons",
+                },
+            ),
+        ),
+        example_call={
+            "api_id": "get_waterbody_geometries",
+            "params": {
+                "state": "Karnataka",
+                "district": "Mysuru",
+                "tehsil": "Mysuru",
+                "uid": "1132021",
+                "layer": "waterbody",
+            },
+            "include_geometry": True,
+        },
+        response_summary=(
+            "v2 envelope with GeoJSON FeatureCollection of waterbody or ZOI polygons. "
+            "By default the MCP server omits polygon coordinates and returns properties/IDs + bbox."
+        ),
+        response_fields={
+            "UID": "id (waterbody identifier in feature.properties)",
+            "mws_uid_list": "id (micro-watershed IDs; layer=waterbody)",
+            "area_ored": "ha (waterbody area; layer=waterbody)",
+            "zoi_radius": "m (ZOI buffer radius; layer=zoi)",
+            "zoi_area": "ha (ZOI area; layer=zoi)",
+            "bbox": "[min_lon, min_lat, max_lon, max_lat] in WGS84 degrees (when include_geometry=false)",
+            "geometry_type": "GeoJSON geometry type (Polygon or MultiPolygon)",
+            "geometry": "Full GeoJSON geometry (only when include_geometry=true)",
+        },
+        notes=(
+            "Leave include_geometry=false to list all waterbody UIDs and bounding boxes in a tehsil.",
+            "Pass uid with include_geometry=true to fetch one full waterbody or ZOI polygon cleanly.",
+        ),
     ),
 )
 

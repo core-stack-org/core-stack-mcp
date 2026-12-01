@@ -114,7 +114,7 @@ async def test_describe_tehsil_data_and_kyl_include_allowed_values_units_and_leg
 
     kyl = await describe_public_api("get_mws_kyl_indicators")
     assert kyl["response"]["fields"]["avg_precipitation"] == "mm"
-    assert kyl["response"]["fields"]["avg_single_cropped"] == "ha"
+    assert kyl["response"]["fields"]["avg_single_cropped"] == "% of cropped area"
     assert kyl["response"]["fields"]["trend_g"] == "code"
     assert kyl["response"]["code_legends"]
 
@@ -123,6 +123,52 @@ async def test_describe_tehsil_data_and_kyl_include_allowed_values_units_and_leg
     assert latlon_params["latitude"]["type"] == "number"
     assert latlon_params["latitude"]["required"] is True
     assert latlon_params["longitude"]["type"] == "number"
+
+
+@pytest.mark.asyncio
+async def test_catalog_count_waterbody_geometries_and_updated_fields():
+    apis = public_apis()
+    assert len(apis) == 13
+    assert "get_waterbody_geometries" in {api.id for api in apis}
+
+    wb_geom = await describe_public_api("get_waterbody_geometries")
+    assert wb_geom["path"] == "/api/v2/get_waterbody_geometries/"
+    params_by_name = {p["name"]: p for p in wb_geom["parameters"]}
+    assert list(params_by_name) == ["state", "district", "tehsil", "uid", "layer"]
+    assert params_by_name["uid"]["required"] is False
+    assert params_by_name["layer"]["required"] is False
+    assert set(params_by_name["layer"]["allowed_values"]) == {"waterbody", "zoi"}
+    assert wb_geom["response"]["fields"]["zoi_radius"].startswith("m ")
+    assert wb_geom["response"]["fields"]["zoi_area"].startswith("ha ")
+    assert wb_geom["response"]["fields"]["area_ored"].startswith("ha ")
+
+    wb_admin = await describe_public_api("get_waterbodies_data_by_admin")
+    wb_fields = wb_admin["response"]["fields"]
+    assert wb_fields["zoi_radius"].startswith("m ")
+    assert wb_fields["zoi_area"].startswith("ha ")
+    assert wb_fields["area_ored"].startswith("ha ")
+    assert "water_body_name" in wb_fields
+    assert "zoi" not in wb_fields
+    assert all("zoi_properties" not in desc for desc in wb_fields.values())
+
+    mws_data = await describe_public_api("get_mws_data")
+    assert "14-day" in mws_data["response"]["summary"]
+    assert "14_days" in mws_data["response"]["fields"]["time"]
+    assert "15-day" not in mws_data["response"]["summary"]
+    fields_param = {p["name"]: p for p in mws_data["parameters"]}["fields"]
+    assert all("14-day" in desc for desc in fields_param["allowed_values"].values())
+
+    layers = await describe_public_api("get_generated_layer_urls")
+    assert "signed local" in layers["description"].lower()
+    assert "expires_at" in layers["description"]
+    assert "signed local" in layers["response"]["summary"].lower()
+
+    tehsil = await describe_public_api("get_tehsil_data")
+    tehsil_data_param = {p["name"]: p for p in tehsil["parameters"]}["data"]
+    for dataset in ("forest_fire", "solar_power", "wind_power", "ndvi", "village_gp"):
+        assert dataset in tehsil_data_param["allowed_values"]
+    assert tehsil_data_param["aliases"]["drought"] == "croppingdrought_kharif"
+    assert tehsil_data_param["aliases"]["ndvi_shrub"] == "ndvi"
 
 
 @pytest.mark.asyncio
@@ -163,10 +209,26 @@ async def test_call_api_forwards_mws_id_and_village_id_to_backend():
                 {"state": "TN", "district": "D", "tehsil": "T", "village_id": "624443"},
                 include_geometry=True,
             )
+            res_wb = await call_api(
+                "get_waterbody_geometries",
+                {
+                    "state": "Karnataka",
+                    "district": "Mysuru",
+                    "tehsil": "Mysuru",
+                    "uid": "1132021",
+                    "layer": "zoi",
+                },
+                include_geometry=False,
+            )
             assert res_mws["status_code"] == 200
             assert res_village["status_code"] == 200
+            assert res_wb["status_code"] == 200
+            assert res_wb["geometry_omitted"] is True
+            assert "bbox" in res_wb["body"]["features"][0]
             assert seen_queries[0]["mws_id"] == "12_1001"
             assert seen_queries[1]["village_id"] == "624443"
+            assert seen_queries[2]["uid"] == "1132021"
+            assert seen_queries[2]["layer"] == "zoi"
         finally:
             identity_var.reset(id_tok)
             outcome_var.reset(out_tok)
@@ -198,6 +260,18 @@ def test_geometry_truncation_hints_suggest_mws_id_and_village_id():
         fc, 200, max_response_chars=1_200, api_id="get_village_geometries", include_geometry=True
     )
     assert "village_id=" in village_res["hint"]
+
+    wb_full_res = present_response(
+        fc, 200, max_response_chars=1_200, api_id="get_waterbody_geometries", include_geometry=True
+    )
+    assert "uid=" in wb_full_res["hint"]
+    assert "include_geometry=false" in wb_full_res["hint"]
+
+    wb_compact_res = present_response(
+        fc, 200, max_response_chars=300, api_id="get_waterbody_geometries", include_geometry=False
+    )
+    assert "uid=" in wb_compact_res["hint"]
+    assert "waterbody or ZOI" in wb_compact_res["hint"]
 
 
 def test_extract_and_sync_from_openapi3_spec():
@@ -322,8 +396,9 @@ async def test_refresh_catalog_from_openapi_updates_mcp_tools_and_preserves_allo
     params_by_name = {p["name"]: p for p in described["parameters"]}
     assert "mws_id" in params_by_name
     assert params_by_name["mws_id"]["description"] == "Filter by MWS"
-    # Curated dataset allowed_values are preserved when OpenAPI does not supply an enum.
-    assert "drought" in params_by_name["data"]["allowed_values"]
+    # Curated dataset allowed_values and aliases are preserved when OpenAPI does not supply an enum.
+    assert "croppingdrought_kharif" in params_by_name["data"]["allowed_values"]
+    assert params_by_name["data"]["aliases"]["drought"] == "croppingdrought_kharif"
 
 
 def test_catalog_cli_reports_drift_and_ok(tmp_path):
@@ -415,3 +490,31 @@ def test_generate_catalog_docs_parses_backend_files(tmp_path):
     assert ns["SWAGGER_QUERY_PARAMS"]["latitude_param"]["type"] == "number"
     assert "auth_param" not in ns["SWAGGER_QUERY_PARAMS"]
     assert ns["KYL_INDICATOR_UNITS"] == {"avg_precipitation": "mm"}
+
+    # Also verify starred TEHSIL_SHEET_SPECS expansion from stats_generator/sheet_names.py.
+    sources_with_specs = {
+        **sources,
+        "stats_generator/sheet_names.py": (
+            'TEHSIL_SHEET_SPECS = (\n'
+            '    ("forest_fire", "forest_fire", "Forest fire frequency"),\n'
+            '    ("solar_power", "solar_power", "India solar power tracker "),\n'
+            ')\n'
+        ),
+        "public_api/dataset_filters.py": (
+            "from stats_generator.sheet_names import TEHSIL_SHEET_SPECS\n"
+            "TEHSIL_DATA_TYPE_DOCS = [\n"
+            '    ("all", "Everything"),\n'
+            "    *[(api_key, description) for _, api_key, description in TEHSIL_SHEET_SPECS],\n"
+            "]\n"
+            'TEHSIL_DATA_ALIASES = {"drought": "croppingdrought_kharif"}\n'
+        ),
+    }
+    output_specs = generate_catalog_docs.generate_module(sources_with_specs, "test-backend-specs")
+    ns_specs: dict = {}
+    exec(compile(output_specs, "<generated-specs>", "exec"), ns_specs)
+    assert ns_specs["TEHSIL_DATA_TYPE_DOCS"] == {
+        "all": "Everything",
+        "forest_fire": "Forest fire frequency",
+        "solar_power": "India solar power tracker",
+    }
+    assert ns_specs["TEHSIL_DATA_ALIASES"] == {"drought": "croppingdrought_kharif"}

@@ -44,10 +44,15 @@ def _read_sources(backend_dir: Path | None, github_ref: str | None) -> dict[str,
         "public_api/swagger_schemas.py",
         "utilities/openmeteo_format.py",
     )
+    optional_rel_paths = ("stats_generator/sheet_names.py",)
     sources: dict[str, str] = {}
     if backend_dir is not None:
         for rel in rel_paths:
             sources[rel] = (backend_dir / rel).read_text(encoding="utf-8")
+        for rel in optional_rel_paths:
+            path = backend_dir / rel
+            if path.exists():
+                sources[rel] = path.read_text(encoding="utf-8")
         return sources
 
     assert github_ref is not None
@@ -57,6 +62,12 @@ def _read_sources(backend_dir: Path | None, github_ref: str | None) -> dict[str,
             resp = client.get(url)
             resp.raise_for_status()
             sources[rel] = resp.text
+        for rel in optional_rel_paths:
+            url = f"{_GITHUB_RAW_BASE}/{github_ref}/{rel}"
+            resp = client.get(url)
+            if resp.status_code != 404:
+                resp.raise_for_status()
+                sources[rel] = resp.text
     return sources
 
 
@@ -69,6 +80,41 @@ def _extract_assignments(source: str, names: set[str]) -> dict[str, Any]:
             if isinstance(target, ast.Name) and target.id in names:
                 values[target.id] = ast.literal_eval(node.value)
     return values
+
+
+def _extract_tehsil_data_type_docs(
+    dataset_filters_source: str, sheet_names_source: str | None
+) -> list[tuple[str, str]]:
+    tree = ast.parse(dataset_filters_source)
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
+            continue
+        target = node.targets[0]
+        if not (isinstance(target, ast.Name) and target.id == "TEHSIL_DATA_TYPE_DOCS"):
+            continue
+        try:
+            return list(ast.literal_eval(node.value))
+        except ValueError:
+            if not (isinstance(node.value, ast.List) and sheet_names_source is not None):
+                raise
+            sheet_specs = _extract_assignments(sheet_names_source, {"TEHSIL_SHEET_SPECS"})[
+                "TEHSIL_SHEET_SPECS"
+            ]
+            docs: list[tuple[str, str]] = []
+            for elt in node.value.elts:
+                if isinstance(elt, ast.Starred):
+                    refs = {
+                        n.id
+                        for n in ast.walk(elt.value)
+                        if isinstance(n, ast.Name)
+                    }
+                    if "TEHSIL_SHEET_SPECS" not in refs:
+                        raise ValueError(f"Unsupported starred expression in TEHSIL_DATA_TYPE_DOCS: {ast.dump(elt)}")
+                    docs.extend((api_key, desc) for _, api_key, desc in sheet_specs)
+                else:
+                    docs.append(ast.literal_eval(elt))
+            return docs
+    raise KeyError("TEHSIL_DATA_TYPE_DOCS not found in public_api/dataset_filters.py")
 
 
 def _const_or_attr(node: ast.AST) -> Any:
@@ -125,7 +171,11 @@ def _extract_swagger_params(source: str) -> dict[str, dict[str, Any]]:
 def generate_module(sources: dict[str, str], source_label: str) -> str:
     df_vals = _extract_assignments(
         sources["public_api/dataset_filters.py"],
-        {"TEHSIL_DATA_TYPE_DOCS", "TEHSIL_DATA_ALIASES"},
+        {"TEHSIL_DATA_ALIASES"},
+    )
+    tehsil_docs_raw = _extract_tehsil_data_type_docs(
+        sources["public_api/dataset_filters.py"],
+        sources.get("stats_generator/sheet_names.py"),
     )
     om_vals = _extract_assignments(
         sources["utilities/openmeteo_format.py"],
@@ -143,7 +193,7 @@ def generate_module(sources: dict[str, str], source_label: str) -> str:
     swagger_params = _extract_swagger_params(sources["public_api/swagger_schemas.py"])
 
     tehsil_docs = {
-        key: desc.replace("``", "`") for key, desc in df_vals["TEHSIL_DATA_TYPE_DOCS"]
+        key: desc.replace("``", "`").strip() for key, desc in tehsil_docs_raw
     }
 
     lines = [

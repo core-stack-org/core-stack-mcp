@@ -55,7 +55,7 @@ def _mock_payload_for(api_id: str, params: dict[str, str]) -> dict:
                 "tehsil_units": {sheet: {"cropping_intensity": "ratio"}},
             },
         }
-    if api_id in {"get_mws_geometries", "get_village_geometries"}:
+    if api_id in {"get_mws_geometries", "get_village_geometries", "get_waterbody_geometries"}:
         return {
             "status": "success",
             "error_message": None,
@@ -65,7 +65,10 @@ def _mock_payload_for(api_id: str, params: dict[str, str]) -> dict:
                     {
                         "type": "Feature",
                         "properties": {
-                            "uid": params.get("mws_id") or params.get("village_id") or "1"
+                            "uid": params.get("mws_id")
+                            or params.get("village_id")
+                            or params.get("uid")
+                            or "1"
                         },
                         "geometry": {
                             "type": "Polygon",

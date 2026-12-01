@@ -420,6 +420,17 @@ def _route_hint(api_id: str | None, *, include_geometry: bool) -> str:
             "Only a subset of villages fit in one response; pass village_id= "
             "to fetch a specific village."
         )
+    if api_id == "get_waterbody_geometries":
+        if include_geometry:
+            return (
+                "Full polygon shapes exceeded the size limit. Call again with uid= "
+                "for one waterbody/ZOI shape, or with include_geometry=false (default) "
+                "to get all UIDs and bounding boxes."
+            )
+        return (
+            "Only a subset of waterbodies fit in one response; pass uid= "
+            "to fetch a specific waterbody or ZOI polygon."
+        )
     return (
         "Call again with narrower query parameters (such as mws_id=, village_id=, uid=, "
         "one dataset in data=, or specific fields= where supported by the route)."

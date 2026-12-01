@@ -207,7 +207,7 @@ Example: annual cropping intensity rows for one tehsil.
 
 Always pass `data=` with one or two dataset names on `get_tehsil_data` (call `describe_public_api("get_tehsil_data")` for the full list of valid dataset names). Omitting `data` or passing `data=all` is too large for an agent and will be truncated. Pass `fields` on `get_mws_data` and `get_mws_kyl_indicators`, for example `et,runoff`.
 
-Geometry routes (`get_mws_geometries`, `get_village_geometries`) return feature properties/IDs and bounding boxes (`bbox`) by default. Pass optional `mws_id` or `village_id` in `params` to fetch a single feature, and pass `"include_geometry": true` on `call_public_api` when full polygon coordinates are required.
+Geometry routes (`get_mws_geometries`, `get_village_geometries`, `get_waterbody_geometries`) return feature properties/IDs and bounding boxes (`bbox`) by default. Pass optional `mws_id`, `village_id`, or `uid` (and optional `layer=waterbody|zoi` on `get_waterbody_geometries`) in `params` to fetch a single feature, and pass `"include_geometry": true` on `call_public_api` when full polygon coordinates are required.
 
 ## Routes
 
@@ -219,12 +219,13 @@ Geometry routes (`get_mws_geometries`, `get_village_geometries`) return feature 
 | `get_tehsil_data` | `state`, `district`, `tehsil`, `data` | Tehsil datasets, one row per micro-watershed (always pass one or two names in `data=`) |
 | `get_mws_data` | `state`, `district`, `tehsil`, `mws_id`, `fields` | Fortnight evapotranspiration, runoff, and precipitation |
 | `get_mws_kyl_indicators` | `state`, `district`, `tehsil`, `mws_id`, `fields` | Know Your Landscape indicators for one micro-watershed |
-| `get_generated_layer_urls` | `state`, `district`, `tehsil` | GeoServer layer URLs. Open `layer_url` in QGIS |
+| `get_generated_layer_urls` | `state`, `district`, `tehsil` | GeoServer (WFS/WCS) or signed local download layer URLs. Open `layer_url` in QGIS or download directly |
 | `get_mws_report` | `state`, `district`, `tehsil`, `mws_id` | Watershed report URL |
 | `get_mws_geometries` | `state`, `district`, `tehsil`, `mws_id` | Micro-watershed properties/IDs and bounding boxes (one feature with `mws_id`; full polygons with `include_geometry=true`) |
 | `get_village_geometries` | `state`, `district`, `tehsil`, `village_id` | Village properties/IDs and bounding boxes (one feature with `village_id`; full polygons with `include_geometry=true`) |
 | `get_waterbodies_data_by_admin` | `state`, `district`, `tehsil` | Waterbodies in the tehsil, with seasonal water, zone of influence, and cropping intensity |
 | `get_waterbody_data` | `state`, `district`, `tehsil`, `uid` | One waterbody, same fields as the tehsil list |
+| `get_waterbody_geometries` | `state`, `district`, `tehsil`, `uid`, `layer` | Waterbody or Zone-of-Influence (ZOI) properties/IDs and bounding boxes (one feature with `uid`; full polygons with `include_geometry=true`) |
 
 The server refuses any path that is not in this list. To check static parameters against a backend OpenAPI/Swagger document, run `python -m app.catalog <openapi-url-or-file>`. To regenerate `app/generated_docs.py` (dataset names, Swagger parameter docs, and units) from `core-stack-backend`, run `python scripts/generate_catalog_docs.py --github-ref main` (or pass `--backend-dir <path>` for a local checkout).
 

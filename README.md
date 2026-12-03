@@ -1,4 +1,4 @@
-# CoRE Stack MCP
+<!--  --># CoRE Stack MCP
 
 FastAPI server that exposes the CoRE Stack public APIs to an MCP client, and writes every call to Postgres.
 
@@ -189,7 +189,7 @@ Do not put the API key in a tool argument. The server reads it from the header a
 2. `describe_public_api` with one id (for example `get_tehsil_data`) when you need parameter types, required flags, allowed values (such as all `data=` dataset names), an example call, response fields with units, or code legends.
 3. `call_public_api` with that id and a flat `params` object.
 
-Place names must be the State, District, and Tehsil that CoRE Stack uses. Get them from `get_active_locations`, or from `get_admin_details_by_latlon` when you start with a coordinate.
+Place names must be the State, District, and Tehsil that CoRE Stack uses. Use `list_tehsils(state, district?)` to discover all Pan-India tehsil names and dataset availability flags, or `get_admin_details_by_latlon` when you start with a coordinate. `get_active_locations` lists only CoRE Stack app / KYL-enabled locations and is not a dataset coverage list. Use `get_state_summary` for state-wide or district-wide comparisons across tehsils instead of looping over `get_tehsil_data`.
 
 Example: annual cropping intensity rows for one tehsil.
 
@@ -215,10 +215,13 @@ Large list responses are paged at complete item boundaries rather than cut mid-J
 
 | api_id | Parameters | What it returns |
 | --- | --- | --- |
-| `get_active_locations` | `state`, `district`, `tehsil`, `block` (all optional; `block` aliases `tehsil`) | States, districts, and tehsils that already have CoRE Stack data |
+| `list_tehsils` | `state`, `district`, `dataset` (`district`, `dataset` optional) | Every SOI tehsil in a state/district with IDs, MWS/layer counts, app-enabled flag, and dataset availability flags |
+| `get_dataset_coverage` | `dataset`, `state`, `district` (`state`, `district` optional) | Cheap Pan-India per-state or state per-tehsil dataset availability summary |
+| `get_state_summary` | `state`, `dataset`, `district`, `fields`, `years` | One server-side area-weighted aggregated row per tehsil across a state/district for one dataset |
+| `get_active_locations` | `state`, `district`, `tehsil`, `block` (all optional; `block` aliases `tehsil`) | CoRE Stack app / KYL-enabled locations (not a Pan-India dataset coverage list) |
 | `get_admin_details_by_latlon` | `latitude`, `longitude` | State, District, and Tehsil names for a point |
 | `get_mwsid_by_latlon` | `latitude`, `longitude` | Micro-watershed `uid`, plus State, District, and Tehsil |
-| `get_tehsil_data` | `state`, `district`, `tehsil`, `data` | Tehsil datasets, one row per micro-watershed (always pass one or two names in `data=`) |
+| `get_tehsil_data` | `state`, `district`, `tehsil`, `data`, `summary`, `fields`, `years`, `mws_id`, `compact`, `limit`, `offset` | Tehsil datasets, one row per micro-watershed or one rollup with `summary=tehsil` (always pass one or two names in `data=`) |
 | `get_mws_data` | `state`, `district`, `tehsil`, `mws_id`, `fields` | Fortnight evapotranspiration, runoff, and precipitation |
 | `get_mws_kyl_indicators` | `state`, `district`, `tehsil`, `mws_id`, `fields` | Know Your Landscape indicators for one micro-watershed |
 | `get_generated_layer_urls` | `state`, `district`, `tehsil` | GeoServer (WFS/WCS) or signed local download layer URLs. Open `layer_url` in QGIS or download directly |

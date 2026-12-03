@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     mcp_allowed_hosts: str = ""
     admin_token: str = ""
     upstream_timeout_seconds: float = 120
+    upstream_cache_ttl_seconds: float = 60.0
+    upstream_cache_max_entries: int = 128
     max_response_chars: int = 60_000
     trust_proxy: bool = False
     log_level: str = "INFO"

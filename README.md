@@ -209,6 +209,8 @@ Always pass `data=` with one or two dataset names on `get_tehsil_data` (call `de
 
 Geometry routes (`get_mws_geometries`, `get_village_geometries`, `get_waterbody_geometries`) return feature properties/IDs and bounding boxes (`bbox`) by default. Pass optional `mws_id`, `village_id`, or `uid` (and optional `layer=waterbody|zoi` on `get_waterbody_geometries`) in `params` to fetch a single feature, and pass `"include_geometry": true` on `call_public_api` when full polygon coordinates are required.
 
+Large list responses are paged at complete item boundaries rather than cut mid-JSON. Paging metadata (`complete`, `truncated`, `returned_count`, `total_count`, `offset`, `next_cursor`, and `hint`) appears before `body`. When `complete` is `false` and `next_cursor` is present, call `call_public_api` again with the same `api_id` and `params` plus `"cursor": "<next_cursor>"`, repeating until `next_cursor` is absent before computing totals or averages.
+
 ## Routes
 
 | api_id | Parameters | What it returns |
@@ -268,7 +270,7 @@ If `ADMIN_TOKEN` is empty, both routes answer 404.
 | `MCP_ALLOWED_HOSTS` | empty | Hostnames this server accepts. Empty means localhost only |
 | `ADMIN_TOKEN` | empty | Required to read `/access-logs` and `/clients` |
 | `UPSTREAM_TIMEOUT_SECONDS` | `120` | Timeout for one CoRE Stack request |
-| `MAX_RESPONSE_CHARS` | `180000` | JSON responses larger than this are trimmed at complete item boundaries with `truncated`, `returned_count`, `total_count`, and `hint` |
+| `MAX_RESPONSE_CHARS` | `60000` | Per-page character budget for JSON responses; large lists are paged at complete item boundaries with `complete`, `returned_count`, `total_count`, `offset`, `next_cursor`, and `hint` before `body` |
 | `TRUST_PROXY` | `false` | When `true`, the client IP is the first `X-Forwarded-For` hop |
 | `LOG_LEVEL` | `INFO` | Process log level |
 
@@ -297,7 +299,7 @@ app/mcp_app.py                 MCP tools
 app/catalog.py                 Allowed CoRE Stack routes, rich schema docs, and OpenAPI sync
 app/generated_docs.py          Backend-derived dataset names, Swagger parameter docs, and units
 app/corestack.py               Upstream HTTP client
-app/present.py                 Geometry compaction and JSON-safe response truncation
+app/present.py                 Geometry compaction, cursor paging, and JSON-safe response truncation
 app/middleware.py              Reads the caller and writes the access log
 app/models.py                  access_logs and clients tables
 scripts/generate_catalog_docs.py  Generates app/generated_docs.py from core-stack-backend

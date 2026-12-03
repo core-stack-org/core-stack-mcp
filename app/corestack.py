@@ -11,7 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from app.catalog import PublicAPI, public_api
 from app.config import get_settings
 from app.identity import current_identity, current_outcome
-from app.present import present_response
+from app.present import parse_cursor, present_response
 
 logger = logging.getLogger("corestack.upstream")
 
@@ -121,6 +121,7 @@ def _present(
     *,
     api_id: str | None = None,
     include_geometry: bool = False,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
     return present_response(
@@ -129,6 +130,7 @@ def _present(
         max_response_chars=settings.max_response_chars,
         api_id=api_id,
         include_geometry=include_geometry,
+        cursor=cursor,
     )
 
 
@@ -137,9 +139,12 @@ async def call_api(
     params: dict[str, Any] | None = None,
     *,
     include_geometry: bool = False,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     api = public_api(api_id)
     query = _clean_params(api, params)
+    if cursor:
+        parse_cursor(cursor)
     api_key = _api_key()
     outcome = current_outcome()
     if not api_key:
@@ -215,4 +220,5 @@ async def call_api(
         response.status_code,
         api_id=api.id,
         include_geometry=include_geometry,
+        cursor=cursor,
     )

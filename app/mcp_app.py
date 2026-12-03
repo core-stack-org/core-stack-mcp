@@ -1,9 +1,11 @@
 """MCP tools that call the CoRE Stack public API."""
 
+import json
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, TextContent
 
 from app.catalog import public_api, public_apis
 from app.corestack import call_api
@@ -25,9 +27,10 @@ mcp = MCPServer(
         "and bounding boxes by default; pass mws_id on get_mws_geometries, "
         "village_id on get_village_geometries, or uid on get_waterbody_geometries "
         "for one feature, and pass include_geometry=true only when full polygon "
-        "coordinates are needed. If a "
-        "response is marked truncated, inspect returned_count, total_count, and hint "
-        "to narrow the query. The caller API key is the X-API-Key header on this MCP "
+        "coordinates are needed. If a response has complete=false, it is one page of a "
+        "longer list: call again with the same api_id and params plus the returned "
+        "next_cursor, and repeat until next_cursor is absent, before computing any "
+        "totals, means, or counts over the tehsil. The caller API key is the X-API-Key header on this MCP "
         "connection, not a tool argument."
     ),
 )
@@ -71,11 +74,11 @@ async def describe_public_api(api_id: str) -> dict[str, Any]:
     return item.describe_dict()
 
 
-@mcp.tool()
 async def call_public_api(
     api_id: str,
     params: dict[str, Any] | None = None,
     include_geometry: bool = False,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     """Call one CoRE Stack public API and return its JSON body.
 
@@ -83,15 +86,29 @@ async def call_public_api(
     parameters for that route, for example
     {"state": "Uttar Pradesh", "district": "Jaunpur", "tehsil": "Badlapur", "data": "croppingintensity_annual"}.
     Geometry routes return feature properties/IDs and bounding boxes by default;
-    set include_geometry=True to return full GeoJSON shapes. Oversized JSON
-    responses are trimmed at complete item boundaries with returned_count,
-    total_count, and a hint rather than cut mid-JSON.
+    set include_geometry=True to return full GeoJSON shapes.
+    Large lists are paged at complete item boundaries. Paging fields come before
+    body: complete, returned_count, total_count, offset, next_cursor. When
+    complete is false, call again with the same api_id and params plus
+    cursor=next_cursor until next_cursor is absent.
     Do not put the API key in params. Send it as the X-API-Key header on the MCP connection.
     """
     try:
-        return await call_api(api_id, params, include_geometry=include_geometry)
+        return await call_api(api_id, params, include_geometry=include_geometry, cursor=cursor)
     except (KeyError, ValueError) as exc:
         outcome = current_outcome()
         outcome.outcome = "client_error"
         outcome.error_message = str(exc)
         raise ToolError(str(exc)) from exc
+
+
+@mcp.tool(name="call_public_api", description=call_public_api.__doc__)
+async def call_public_api_tool(
+    api_id: str,
+    params: dict[str, Any] | None = None,
+    include_geometry: bool = False,
+    cursor: str | None = None,
+) -> CallToolResult:
+    result = await call_public_api(api_id, params, include_geometry, cursor)
+    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=result)

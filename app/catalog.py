@@ -124,6 +124,27 @@ _TEHSIL_DATA_ALLOWED_VALUES: dict[str, str] = {
     ),
 }
 
+_TEHSIL_SHEETS_ONLY: dict[str, str] = {
+    k: v for k, v in TEHSIL_DATA_TYPE_DOCS.items() if k != "all"
+}
+
+_DATASET_COVERAGE_ALLOWED_VALUES: dict[str, str] = {
+    **_TEHSIL_SHEETS_ONLY,
+    "kyl_indicators": "Know Your Landscape (KYL) MWS indicator snapshots",
+    "waterbodies": "Remotely sensed surface waterbodies dataset",
+    "fortnight_hydrology": "14-day fortnight MWS hydrology time series (ET, runoff, precipitation)",
+    "mws_geometries": "Micro-watershed boundary polygons",
+    "village_geometries": "Village/panchayat boundary polygons",
+    "generated_layers": "GeoServer / signed local GIS layer URLs",
+}
+
+_TABULAR_FIRST_WHEN_TO_USE = (
+    "When to use: only call when actual polygons, GIS downloads, or map rendering are strictly needed — "
+    "do not fetch geometries/layers for analytics or spatial joins when tabular routes "
+    "(get_tehsil_data, get_state_summary, mws_intersect_villages, village_gp, mws_intersect_swb, "
+    "get_waterbodies_data_by_admin) already provide the names, areas, and relational links."
+)
+
 _WATERBODY_FIELDS: dict[str, str] = {
     "UID": "id (unique waterbody identifier; pass as uid to get_waterbody_data or get_waterbody_geometries)",
     "mws_uid_list": "id (pipe-separated micro-watershed IDs intersecting this waterbody)",
@@ -162,10 +183,193 @@ _TREND_AND_FLAG_LEGENDS: dict[str, dict[str, str]] = {
 
 DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
     PublicAPI(
+        "list_tehsils",
+        "/api/v2/list_tehsils/",
+        "List every SOI tehsil in a state (or district) with its ID, micro-watershed count, "
+        "servable layer count, app-enabled flag, and boolean availability flags for every CoRE Stack "
+        "dataset. Use this (not get_active_locations) to discover Pan-India tehsil names and data "
+        "availability.",
+        ("state", "district", "dataset"),
+        parameter_specs=(
+            _STATE_REQ,
+            ParameterSpec(
+                name="district",
+                type="string",
+                required=False,
+                description="Optional district name filter (e.g. 'Jaunpur').",
+                example="Jaunpur",
+            ),
+            ParameterSpec(
+                name="dataset",
+                type="string",
+                required=False,
+                description=(
+                    "Optional comma-separated canonical dataset keys to narrow the returned "
+                    "`datasets` boolean availability flags."
+                ),
+                example="croppingintensity_annual,hydrological_annual",
+            ),
+        ),
+        example_call={
+            "api_id": "list_tehsils",
+            "params": {"state": "Uttar Pradesh", "district": "Jaunpur"},
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data} with data.tehsils "
+            "(every SOI tehsil in scope with tehsil ID, micro-watershed count, servable layer count, "
+            "app_enabled flag, and per-dataset boolean availability flags)."
+        ),
+        response_fields={
+            "state": "name (state name)",
+            "district": "name (district name)",
+            "tehsil": "name (SOI tehsil name to pass on other routes)",
+            "tehsil_id": "id (SOI tehsil identifier)",
+            "mws_count": "count (number of micro-watersheds in the tehsil)",
+            "layer_count": "count (number of servable layers)",
+            "app_enabled": "boolean (whether enabled on the CoRE Stack app / KYL interface)",
+            "datasets": "object (boolean availability flags keyed by canonical CoRE Stack dataset key)",
+        },
+        notes=(
+            "Use this (not get_active_locations) to discover Pan-India tehsil names and dataset availability.",
+            "Pass exact State, District, and Tehsil names returned here on all other dataset routes.",
+        ),
+    ),
+    PublicAPI(
+        "get_dataset_coverage",
+        "/api/v2/get_dataset_coverage/",
+        "Cheaply check dataset availability across a state's tehsils (when state is given) "
+        "or Pan-India per-state summary (when state is omitted), without downloading dataset payloads.",
+        ("dataset", "state", "district"),
+        parameter_specs=(
+            ParameterSpec(
+                name="dataset",
+                type="string",
+                required=True,
+                description=(
+                    "Dataset key or alias to check coverage for: any tehsil sheet key/alias "
+                    "or kyl_indicators, waterbodies, fortnight_hydrology, mws_geometries, "
+                    "village_geometries, generated_layers."
+                ),
+                example="croppingintensity_annual",
+                allowed_values=_DATASET_COVERAGE_ALLOWED_VALUES,
+                aliases=TEHSIL_DATA_ALIASES,
+            ),
+            ParameterSpec(
+                name="state",
+                type="string",
+                required=False,
+                description=(
+                    "Optional state name. When given, returns per-tehsil availability across "
+                    "that state; when omitted, returns a Pan-India per-state summary."
+                ),
+                example="Uttar Pradesh",
+            ),
+            ParameterSpec(
+                name="district",
+                type="string",
+                required=False,
+                description="Optional district name filter (used with state).",
+                example="Jaunpur",
+            ),
+        ),
+        example_call={
+            "api_id": "get_dataset_coverage",
+            "params": {"dataset": "croppingintensity_annual", "state": "Uttar Pradesh"},
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data} with per-tehsil coverage across "
+            "a state/district (when state is given) or Pan-India per-state summary (when state is omitted)."
+        ),
+        response_fields={
+            "dataset": "name (resolved canonical dataset key)",
+            "total_tehsils": "count (total SOI tehsils in scope)",
+            "available_tehsils": "count (tehsils where this dataset is available)",
+            "coverage_pct": "% (percentage of tehsils with dataset coverage)",
+            "states": "list (per-state coverage counts when state is omitted)",
+            "tehsils": "list (per-tehsil availability flags when state is given)",
+        },
+        notes=(
+            "Cheap metadata lookup — use before pulling datasets to verify Pan-India or state coverage.",
+        ),
+    ),
+    PublicAPI(
+        "get_state_summary",
+        "/api/v2/get_state_summary/",
+        "Return one server-side area-weighted aggregated row per tehsil across an entire state "
+        "(or district) for one dataset, with hoisted time, units, aggregation_methods, and "
+        "missing_tehsils. Use this instead of looping over get_tehsil_data across tehsils.",
+        ("state", "dataset", "district", "fields", "years"),
+        parameter_specs=(
+            _STATE_REQ,
+            ParameterSpec(
+                name="dataset",
+                type="string",
+                required=True,
+                description=(
+                    "Single tehsil dataset sheet key or alias (e.g. croppingintensity_annual, "
+                    "hydrological_annual, or drought -> croppingdrought_kharif)."
+                ),
+                example="croppingintensity_annual",
+                allowed_values=_TEHSIL_SHEETS_ONLY,
+                aliases=TEHSIL_DATA_ALIASES,
+            ),
+            ParameterSpec(
+                name="district",
+                type="string",
+                required=False,
+                description="Optional district name filter to restrict the summary to one district.",
+                example="Jaunpur",
+            ),
+            ParameterSpec(
+                name="fields",
+                type="string",
+                required=False,
+                description="Optional comma-separated column/series names to keep.",
+                example="cropping_intensity",
+            ),
+            ParameterSpec(
+                name="years",
+                type="string",
+                required=False,
+                description=(
+                    "Optional year filter for annual series: range ('2020-2025'), "
+                    "explicit list ('2022,2024'), or 'latest'."
+                ),
+                example="latest",
+            ),
+        ),
+        example_call={
+            "api_id": "get_state_summary",
+            "params": {
+                "state": "Uttar Pradesh",
+                "dataset": "croppingintensity_annual",
+                "years": "latest",
+            },
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data} with one server-side area-weighted "
+            "aggregated row per tehsil across the state (or district), plus hoisted time, units, "
+            "aggregation_methods, and missing_tehsils."
+        ),
+        response_fields={
+            "tehsils": "list (one area-weighted aggregated row per available tehsil)",
+            "time": "list (hoisted shared agricultural/calendar years array)",
+            "units": "object (column/series unit map)",
+            "aggregation_methods": "object (aggregation method per column, e.g. area_weighted_mean, sum)",
+            "missing_tehsils": "list (tehsils in scope where the requested dataset is unavailable)",
+        },
+        notes=(
+            "Use this instead of looping over get_tehsil_data across tehsils for state-wide or district-wide comparisons.",
+            "Pass fields= and years= (e.g. years='latest' or '2020-2025') to keep payloads focused.",
+        ),
+    ),
+    PublicAPI(
         "get_active_locations",
         "/api/v2/get_active_locations/",
-        "States, districts, and tehsils for which CoRE Stack has generated datasets. "
-        "Optional filters: state, district, tehsil (alias: block).",
+        "States, districts, and tehsils enabled on the CoRE Stack app / Know Your Landscape (KYL) "
+        "interface. Not a dataset coverage list — CoRE Stack has generated datasets across Pan-India "
+        "tehsils beyond this list. Use list_tehsils or get_dataset_coverage to check Pan-India "
+        "coverage. Optional filters: state, district, tehsil (alias: block).",
         ("state", "district", "tehsil", "block"),
         parameter_specs=(
             _swagger_param("active_locations_state_filter_param", example="Rajasthan"),
@@ -179,11 +383,12 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         },
         response_summary=(
             "v2 envelope {status, error_message, data} with data.locations "
-            "(state -> district -> blocks tree) and data.location_field_hints."
+            "(state -> district -> blocks tree of app/KYL-enabled locations) and data.location_field_hints."
         ),
         response_fields=dict(ACTIVE_LOCATION_FIELD_HINTS),
         notes=(
-            "Use the exact State, District, and Tehsil/block labels returned here on all other dataset routes.",
+            "Not a dataset coverage list — CoRE Stack has generated datasets across Pan-India tehsils beyond this list.",
+            "Use list_tehsils or get_dataset_coverage to discover Pan-India tehsil names and dataset availability.",
         ),
     ),
     PublicAPI(
@@ -202,7 +407,9 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "(State, District, Tehsil) and data.admin_field_hints."
         ),
         response_fields=dict(ADMIN_DETAIL_FIELD_HINTS),
-        notes=("Confirm the returned tehsil exists in get_active_locations before querying datasets.",),
+        notes=(
+            "Check dataset availability for the returned tehsil using list_tehsils or get_dataset_coverage before querying datasets.",
+        ),
     ),
     PublicAPI(
         "get_mwsid_by_latlon",
@@ -224,11 +431,25 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
     PublicAPI(
         "get_tehsil_data",
         "/api/v2/get_tehsil_data/",
-        "Datasets generated by CoRE Stack for one tehsil, one row per micro-watershed. "
+        "Datasets generated by CoRE Stack for one tehsil, one row per micro-watershed "
+        "(or one area-weighted tehsil rollup with summary=tehsil). "
         "Always pass data= with one or two dataset names. data=all is too large for an agent. "
         "Example: data=croppingintensity_annual. "
+        "Supports optional summary, fields, years, mws_id, compact, limit, and offset. "
         "Call describe_public_api('get_tehsil_data') for all valid dataset names.",
-        ("state", "district", "tehsil", "data"),
+        (
+            "state",
+            "district",
+            "tehsil",
+            "data",
+            "summary",
+            "fields",
+            "years",
+            "mws_id",
+            "compact",
+            "limit",
+            "offset",
+        ),
         parameter_specs=(
             _STATE_REQ,
             _DISTRICT_REQ,
@@ -246,6 +467,81 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
                 ),
                 lock_description=True,
             ),
+            ParameterSpec(
+                name="summary",
+                type="string",
+                required=False,
+                description=(
+                    "Pass 'tehsil' to collapse watershed rows into one server-side area-weighted "
+                    "tehsil summary with aggregation_methods."
+                ),
+                example="tehsil",
+                allowed_values={
+                    "tehsil": "Collapse watershed rows into one area-weighted tehsil summary with aggregation_methods",
+                },
+            ),
+            ParameterSpec(
+                name="fields",
+                type="string",
+                required=False,
+                description=(
+                    "Optional comma-separated columns or time series to keep; "
+                    "`uid` and `time` are always preserved."
+                ),
+                example="cropping_intensity",
+            ),
+            ParameterSpec(
+                name="years",
+                type="string",
+                required=False,
+                description=(
+                    "Optional year filter for annual time series: explicit years ('2022,2024'), "
+                    "inclusive range ('2020-2025'), or 'latest'."
+                ),
+                example="2020-2025",
+            ),
+            ParameterSpec(
+                name="mws_id",
+                type="string",
+                required=False,
+                description="Optional single MWS UID or comma-separated MWS UIDs to filter rows.",
+                example="12_234647",
+            ),
+            ParameterSpec(
+                name="compact",
+                type="string",
+                required=False,
+                description=(
+                    "Pass 'true' to omit duplicate per-row unit dicts and hoist shared annual.time "
+                    "into tehsil_time. Auto-enabled ('true') by the MCP server by default unless "
+                    "explicitly overridden or summary=tehsil."
+                ),
+                example="true",
+                allowed_values={
+                    "true": "Omit duplicate per-row unit dicts and hoist shared annual.time into tehsil_time",
+                    "false": "Include full per-row unit dicts and per-row annual.time arrays",
+                },
+            ),
+            ParameterSpec(
+                name="limit",
+                type="integer",
+                required=False,
+                description=(
+                    "Optional max rows per sheet for server-side lockstep pagination across all "
+                    "requested sheets (returns data.pagination)."
+                ),
+                example=50,
+            ),
+            ParameterSpec(
+                name="offset",
+                type="integer",
+                required=False,
+                description=(
+                    "Optional zero-based row offset for server-side lockstep pagination across all "
+                    "requested sheets (returns data.pagination)."
+                ),
+                example=0,
+            ),
         ),
         example_call={
             "api_id": "get_tehsil_data",
@@ -257,11 +553,18 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             },
         },
         response_summary=(
-            "v2 envelope {status, error_message, data} with data.tehsil_data "
-            "(keyed by dataset sheet name, one row per MWS) and data.tehsil_units "
-            "(parallel unit map per sheet)."
+            "v2 envelope {status, error_message, request, data} with data.tehsil_data "
+            "(keyed by dataset sheet name, one row per MWS or one tehsil rollup when summary=tehsil), "
+            "data.tehsil_units (parallel unit map per sheet), optional data.tehsil_time (when compact=true), "
+            "optional data.pagination (when limit/offset are used), and explicit data.missing_datasets "
+            "if any requested sheet is unavailable."
         ),
-        response_fields={**METADATA_FIELD_UNITS, **ANNUAL_METRIC_UNITS},
+        response_fields={
+            **METADATA_FIELD_UNITS,
+            **ANNUAL_METRIC_UNITS,
+            "kharif_cropped_area": "% of 2017-2024 normal kharif area (can exceed 100% in above-normal years)",
+            "missing_datasets": "list (requested dataset sheets unavailable for this tehsil, when any)",
+        },
         code_legends={
             "cropping_intensity": {
                 "1.0": "single-cropped",
@@ -272,11 +575,23 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
                 "> 0": "net groundwater storage gain",
                 "< 0": "net groundwater storage depletion",
             },
+            "kharif_cropped_area (% of 2017-2024 normal kharif area; Drought Manual thresholds)": {
+                "<= 75%": "severe drought",
+                "< 85%": "moderate drought",
+                ">= 85%": "normal (can exceed 100% in above-normal years)",
+            },
+            "lulc_vector (13-class LULC v4 legend; 2017-2018 through 2025-2026, indexed 2017-2025)": {
+                "13": "Plantation",
+            },
         },
         notes=(
             "Always pass data= with one or two dataset names (e.g. data=croppingintensity_annual). "
             "data=all (or omitting data) is too large for an agent.",
+            "Pass summary=tehsil for a single tehsil rollup, or narrow watershed rows with fields=, years=, mws_id=, and limit=/offset=. compact=true is auto-enabled by default.",
             "Always read data.tehsil_units in the response for exact per-column units.",
+            "kharif_cropped_area unit is '% of 2017-2024 normal kharif area' (can exceed 100% in above-normal years; Drought Manual thresholds: <=75% severe, <85% moderate, >=85% normal).",
+            "lulc_vector covers 2017-2018 through 2025-2026 (indexed 2017-2025) with the 13-class LULC v4 legend (13 = Plantation).",
+            "data.missing_datasets is returned explicitly if any requested sheet is unavailable.",
         ),
     ),
     PublicAPI(
@@ -360,7 +675,9 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         "get_generated_layer_urls",
         "/api/v2/get_generated_layer_urls/",
         "Layer URLs for one tehsil from GeoServer (WFS/WCS) or signed local download URLs "
-        "(see source, delivery, format, expires_at). Open layer_url in QGIS or download directly.",
+        "(see source, delivery, format, expires_at). Open layer_url in QGIS or download directly. "
+        "LULC rasters return Level 3 only (LULC_level_1/LULC_level_2 excluded). "
+        + _TABULAR_FIRST_WHEN_TO_USE,
         ("state", "district", "tehsil"),
         parameter_specs=(_STATE_REQ, _DISTRICT_REQ, _TEHSIL_REQ),
         example_call={
@@ -377,6 +694,10 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "source, delivery, format, and expires_at when applicable) and data.layer_field_units."
         ),
         response_fields=dict(GENERATED_LAYER_FIELD_UNITS),
+        notes=(
+            _TABULAR_FIRST_WHEN_TO_USE,
+            "LULC rasters return Level 3 only (LULC_level_1 and LULC_level_2 are excluded).",
+        ),
     ),
     PublicAPI(
         "get_mws_report",
@@ -405,7 +726,8 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         "Micro-watershed polygons for one tehsil, as a GeoJSON FeatureCollection. "
         "Pass optional mws_id to fetch a single micro-watershed polygon instead of "
         "the whole tehsil. Returns properties/IDs and bounding boxes by default; "
-        "pass include_geometry=true on call_public_api to request full shapes.",
+        "pass include_geometry=true on call_public_api to request full shapes. "
+        + _TABULAR_FIRST_WHEN_TO_USE,
         ("state", "district", "tehsil", "mws_id"),
         parameter_specs=(
             _STATE_REQ,
@@ -434,6 +756,7 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "geometry": "Full GeoJSON geometry (only returned when include_geometry=true)",
         },
         notes=(
+            _TABULAR_FIRST_WHEN_TO_USE,
             "Leave include_geometry=false to list all MWS IDs and bounding boxes in a tehsil without truncation.",
             "Pass mws_id with include_geometry=true to fetch one full polygon cleanly.",
         ),
@@ -444,7 +767,8 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         "Village polygons for one tehsil, as a GeoJSON FeatureCollection. "
         "Pass optional village_id to fetch a single village polygon instead of "
         "the whole tehsil. Returns properties/IDs and bounding boxes by default; "
-        "pass include_geometry=true on call_public_api to request full shapes.",
+        "pass include_geometry=true on call_public_api to request full shapes. "
+        + _TABULAR_FIRST_WHEN_TO_USE,
         ("state", "district", "tehsil", "village_id"),
         parameter_specs=(
             _STATE_REQ,
@@ -474,6 +798,7 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "geometry": "Full GeoJSON geometry (only returned when include_geometry=true)",
         },
         notes=(
+            _TABULAR_FIRST_WHEN_TO_USE,
             "Leave include_geometry=false to list all village IDs, names, and bounding boxes in a tehsil.",
             "Pass village_id with include_geometry=true to fetch one full village polygon cleanly.",
         ),
@@ -537,7 +862,8 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         "/api/v2/get_waterbody_geometries/",
         "Waterbody or Zone-of-Influence (ZOI) polygons for one tehsil, as a GeoJSON FeatureCollection. "
         "Pass optional uid for a single waterbody and layer=waterbody (default) or layer=zoi. "
-        "Returns properties/IDs and bounding boxes by default; pass include_geometry=true on call_public_api for full shapes.",
+        "Returns properties/IDs and bounding boxes by default; pass include_geometry=true on call_public_api for full shapes. "
+        + _TABULAR_FIRST_WHEN_TO_USE,
         ("state", "district", "tehsil", "uid", "layer"),
         parameter_specs=(
             _STATE_REQ,
@@ -588,6 +914,7 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "geometry": "Full GeoJSON geometry (only when include_geometry=true)",
         },
         notes=(
+            _TABULAR_FIRST_WHEN_TO_USE,
             "Leave include_geometry=false to list all waterbody UIDs and bounding boxes in a tehsil.",
             "Pass uid with include_geometry=true to fetch one full waterbody or ZOI polygon cleanly.",
         ),

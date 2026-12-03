@@ -128,8 +128,14 @@ async def test_describe_tehsil_data_and_kyl_include_allowed_values_units_and_leg
 @pytest.mark.asyncio
 async def test_catalog_count_waterbody_geometries_and_updated_fields():
     apis = public_apis()
-    assert len(apis) == 13
-    assert "get_waterbody_geometries" in {api.id for api in apis}
+    assert len(apis) == 16
+    api_ids = {api.id for api in apis}
+    assert {
+        "list_tehsils",
+        "get_dataset_coverage",
+        "get_state_summary",
+        "get_waterbody_geometries",
+    } <= api_ids
 
     wb_geom = await describe_public_api("get_waterbody_geometries")
     assert wb_geom["path"] == "/api/v2/get_waterbody_geometries/"

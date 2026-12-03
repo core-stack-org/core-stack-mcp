@@ -1,7 +1,10 @@
 """HTTP client for the CoRE Stack public API. Only whitelisted paths are called."""
 
+from collections import OrderedDict
+import hashlib
 import json
 import logging
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -16,6 +19,10 @@ from app.present import parse_cursor, present_response
 logger = logging.getLogger("corestack.upstream")
 
 _client: httpx.AsyncClient | None = None
+
+_CacheKey = tuple[str, str, tuple[tuple[str, str], ...], str]
+_CacheEntry = tuple[float, int, bytes, str]
+_upstream_cache: OrderedDict[_CacheKey, _CacheEntry] = OrderedDict()
 
 _ERROR_MESSAGE_KEYS = ("message", "error", "detail", "msg", "reason")
 _ERROR_META_KEYS = frozenset({"status", "status_code", "code"})
@@ -33,9 +40,68 @@ class CoreStackAPIError(ToolError):
         super().__init__(text)
 
 
+def clear_upstream_cache() -> None:
+    """Clear the short-TTL in-memory upstream response cache."""
+    _upstream_cache.clear()
+
+
 def set_http_client(client: httpx.AsyncClient | None) -> None:
     global _client
     _client = client
+    clear_upstream_cache()
+
+
+def _cache_key(base_url: str, api_id: str, query: dict[str, str], api_key: str) -> _CacheKey:
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    return (base_url, api_id, tuple(sorted(query.items())), key_hash)
+
+
+def _cache_get(key: _CacheKey) -> tuple[int, bytes, str] | None:
+    entry = _upstream_cache.get(key)
+    if entry is None:
+        return None
+    expires_at, status_code, content, content_type = entry
+    if time.monotonic() >= expires_at:
+        _upstream_cache.pop(key, None)
+        return None
+    _upstream_cache.move_to_end(key)
+    return status_code, content, content_type
+
+
+def _cache_put(
+    key: _CacheKey,
+    status_code: int,
+    content: bytes,
+    content_type: str,
+    *,
+    ttl_seconds: float,
+    max_entries: int,
+) -> None:
+    if ttl_seconds <= 0 or max_entries <= 0:
+        return
+    now = time.monotonic()
+    expired = [k for k, (exp, _, _, _) in _upstream_cache.items() if now >= exp]
+    for k in expired:
+        _upstream_cache.pop(k, None)
+    _upstream_cache[key] = (now + ttl_seconds, status_code, content, content_type)
+    _upstream_cache.move_to_end(key)
+    while len(_upstream_cache) > max_entries:
+        _upstream_cache.popitem(last=False)
+
+
+def _decode_payload(content: bytes, content_type: str) -> Any:
+    text = content.decode("utf-8", errors="replace")
+    if "json" in content_type:
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text
+    if text.lstrip().startswith(("{", "[")):
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text
+    return text
 
 
 def normalize_base_url(value: str) -> str:
@@ -70,7 +136,10 @@ def _clean_params(api: PublicAPI, params: dict[str, Any] | None) -> dict[str, st
             continue
         if isinstance(value, (dict, list)):
             raise ValueError(f"Parameter {key} must be a string or number, not a list or object")
-        cleaned[key] = str(value)
+        if isinstance(value, bool):
+            cleaned[key] = "true" if value else "false"
+        else:
+            cleaned[key] = str(value)
     return cleaned
 
 
@@ -143,6 +212,12 @@ async def call_api(
 ) -> dict[str, Any]:
     api = public_api(api_id)
     query = _clean_params(api, params)
+    if (
+        api.id == "get_tehsil_data"
+        and "compact" not in query
+        and query.get("summary", "").strip().lower() != "tehsil"
+    ):
+        query["compact"] = "true"
     if cursor:
         parse_cursor(cursor)
     api_key = _api_key()
@@ -171,6 +246,24 @@ async def call_api(
         base_url = identity.core_stack_base_url
     else:
         base_url = normalize_base_url(settings.core_stack_base_url)
+
+    cache_ttl = settings.upstream_cache_ttl_seconds
+    cache_key = _cache_key(base_url, api.id, query, api_key)
+    cached = _cache_get(cache_key) if cache_ttl > 0 else None
+    if cached is not None:
+        status_code, content, content_type = cached
+        outcome.upstream_status = status_code
+        outcome.response_bytes = len(content)
+        payload = _decode_payload(content, content_type)
+        outcome.outcome = "success"
+        return _present(
+            payload,
+            status_code,
+            api_id=api.id,
+            include_geometry=include_geometry,
+            cursor=cursor,
+        )
+
     url = base_url + api.path
     client = _client or httpx.AsyncClient(timeout=settings.upstream_timeout_seconds)
     close_client = _client is None
@@ -193,26 +286,22 @@ async def call_api(
     outcome.response_bytes = len(response.content)
 
     content_type = response.headers.get("content-type", "").lower()
-    if "json" in content_type:
-        try:
-            payload: Any = response.json()
-        except json.JSONDecodeError:
-            payload = response.text
-    else:
-        text = response.text
-        if text.lstrip().startswith(("{", "[")):
-            try:
-                payload = json.loads(text)
-            except json.JSONDecodeError:
-                payload = text
-        else:
-            payload = text
+    payload = _decode_payload(response.content, content_type)
 
     if response.status_code >= 400 or _is_error_payload(payload):
         detail = _extract_error_message(payload)
         outcome.outcome = "upstream_error"
         outcome.error_message = (detail or response.text)[:500]
         raise CoreStackAPIError(response.status_code, detail, body=payload)
+
+    _cache_put(
+        cache_key,
+        response.status_code,
+        response.content,
+        content_type,
+        ttl_seconds=cache_ttl,
+        max_entries=settings.upstream_cache_max_entries,
+    )
 
     outcome.outcome = "success"
     return _present(

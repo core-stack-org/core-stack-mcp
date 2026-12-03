@@ -42,6 +42,7 @@ class _TruncationInfo:
     omitted_keys: list[str] | None = None
     omitted_key_count: int | None = None
     first_item_chars: int | None = None
+    is_list: bool = False
 
 
 def _json_len(value: Any) -> int:
@@ -241,6 +242,7 @@ def _truncate_list(items: list[Any], budget: int) -> tuple[list[Any], _Truncatio
         returned_count=len(kept),
         total_count=len(items),
         first_item_chars=first_item_chars,
+        is_list=True,
     )
 
 
@@ -459,6 +461,40 @@ def _build_truncation_hint(
     return " ".join(parts)
 
 
+_CURSOR_SEPARATOR = "@"
+
+
+def parse_cursor(cursor: str) -> tuple[str, int]:
+    field, sep, offset_text = cursor.rpartition(_CURSOR_SEPARATOR)
+    if not sep or not field or not offset_text.isdigit():
+        raise ValueError(
+            f"Invalid cursor {cursor!r}. Pass the next_cursor value from the previous response unchanged."
+        )
+    return field, int(offset_text)
+
+
+def _format_cursor(field: str, offset: int) -> str:
+    return f"{field}{_CURSOR_SEPARATOR}{offset}"
+
+
+def _apply_cursor(payload: Any, cursor: str) -> tuple[Any, str, int, int]:
+    field, offset = parse_cursor(cursor)
+    parts = field.split(".")
+    node = payload
+    for part in parts[:-1]:
+        if not isinstance(node, dict) or part not in node:
+            raise ValueError(f"Cursor field {field!r} is not present in this response.")
+        node = node[part]
+    leaf = parts[-1]
+    if not isinstance(node, dict) or not isinstance(node.get(leaf), list):
+        raise ValueError(f"Cursor field {field!r} is not a list in this response.")
+    items = node[leaf]
+    if offset > len(items):
+        raise ValueError(f"Cursor offset {offset} is past the end ({len(items)} items).")
+    node[leaf] = items[offset:]
+    return payload, field, offset, len(items)
+
+
 _GEOMETRY_OMITTED_HINT = (
     "Geometry coordinates omitted; feature properties/IDs and bbox "
     "[min_lon, min_lat, max_lon, max_lat] returned instead. "
@@ -473,6 +509,7 @@ def present_response(
     max_response_chars: int,
     api_id: str | None = None,
     include_geometry: bool = False,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     """Format an upstream payload within max_response_chars without ever cutting inside JSON."""
     if isinstance(payload, str):
@@ -495,31 +532,75 @@ def present_response(
     if not include_geometry:
         payload, geometry_omitted = compact_geometries(payload)
 
+    page_field: str | None = None
+    page_offset = 0
+    page_total: int | None = None
+    if cursor:
+        payload, page_field, page_offset, page_total = _apply_cursor(payload, cursor)
+
     body, info = _truncate_json(payload, max_response_chars)
-    result: dict[str, Any] = {"status_code": status_code, "body": body}
+    result: dict[str, Any] = {"status_code": status_code}
 
     hints: list[str] = []
     if geometry_omitted:
         result["geometry_omitted"] = True
         hints.append(_GEOMETRY_OMITTED_HINT)
 
-    if info.truncated:
-        result["truncated"] = True
-        if info.returned_count is not None:
-            result["returned_count"] = info.returned_count
-        if info.total_count is not None:
-            result["total_count"] = info.total_count
-        if info.truncated_field is not None:
-            result["truncated_field"] = info.truncated_field
+    list_trimmed = info.truncated and info.is_list and info.truncated_field is not None
+    paged_field = info.truncated_field if list_trimmed else page_field
+    if page_field is not None and paged_field == page_field:
+        returned = info.returned_count if info.truncated else page_total - page_offset
+        total = page_total
+    elif page_field is None and list_trimmed:
+        returned = info.returned_count
+        total = info.total_count
+    else:
+        paged_field = None
+        returned = info.returned_count
+        total = info.total_count
+
+    next_offset = page_offset + (returned or 0)
+    has_more = (
+        paged_field is not None
+        and total is not None
+        and bool(returned)
+        and next_offset < total
+    )
+
+    if info.truncated or page_field is not None:
+        result["complete"] = not info.truncated and not has_more
+        result["truncated"] = info.truncated or has_more
+        if paged_field is not None:
+            result["truncated_field"] = paged_field
+        if returned is not None:
+            result["returned_count"] = returned
+        if total is not None:
+            result["total_count"] = total
+        if paged_field is not None and total is not None:
+            result["offset"] = page_offset
+        if has_more:
+            result["next_cursor"] = _format_cursor(paged_field, next_offset)
         if info.omitted_keys:
             result["omitted_keys"] = info.omitted_keys
             if info.omitted_key_count is not None:
                 result["omitted_key_count"] = info.omitted_key_count
-        hints.append(
-            _build_truncation_hint(info, api_id, include_geometry=include_geometry)
-        )
+        if has_more:
+            hints.append(
+                f"Showing {returned} of {total} items in '{paged_field}' "
+                f"(offset {page_offset}). "
+                f"Call again with the same api_id and params plus cursor='{result['next_cursor']}' "
+                "for the next page; repeat until next_cursor is absent. "
+                "Do not compute totals or averages from a partial page."
+            )
+            if info.truncated:
+                hints.append(_route_hint(api_id, include_geometry=include_geometry))
+        elif info.truncated:
+            hints.append(
+                _build_truncation_hint(info, api_id, include_geometry=include_geometry)
+            )
 
     if hints:
         result["hint"] = " ".join(hints)
 
+    result["body"] = body
     return result

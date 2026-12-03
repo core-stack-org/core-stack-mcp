@@ -31,6 +31,8 @@ _WKT_PAIR_RE = re.compile(
 
 _GEOMETRY_FIELD_NAMES = frozenset({"geometry", "geom"})
 _MAX_OMITTED_KEYS_LISTED = 10
+_MAX_DROPPED_KEYS_LISTED = 50
+_TOP_LEVEL_PRESERVE_KEYS = ("request",)
 
 
 @dataclass
@@ -41,6 +43,7 @@ class _TruncationInfo:
     truncated_field: str | None = None
     omitted_keys: list[str] | None = None
     omitted_key_count: int | None = None
+    dropped_keys: list[str] | None = None
     first_item_chars: int | None = None
     is_list: bool = False
 
@@ -293,9 +296,22 @@ def _find_dominant_container_key(mapping: dict[str, Any], budget: int) -> str | 
     return None
 
 
-def _truncate_dict(mapping: dict[str, Any], budget: int) -> tuple[dict[str, Any], _TruncationInfo]:
+def _truncate_dict(
+    mapping: dict[str, Any],
+    budget: int,
+    *,
+    preserve_keys: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], _TruncationInfo]:
     if budget < 2:
-        return {}, _TruncationInfo(truncated=True, returned_count=0, total_count=len(mapping))
+        all_keys = [str(k) for k in mapping]
+        return {}, _TruncationInfo(
+            truncated=True,
+            returned_count=0,
+            total_count=len(mapping),
+            omitted_keys=all_keys[:_MAX_OMITTED_KEYS_LISTED] if all_keys else None,
+            omitted_key_count=len(all_keys) if all_keys else None,
+            dropped_keys=all_keys[:_MAX_DROPPED_KEYS_LISTED] if all_keys else None,
+        )
 
     # 1. Wrapper dict with one dominant container key (FeatureCollection, {"data": [...]}, etc.).
     dominant_key = _find_dominant_container_key(mapping, budget)
@@ -314,11 +330,25 @@ def _truncate_dict(mapping: dict[str, Any], budget: int) -> tuple[dict[str, Any]
             sub.truncated_field = _prefix_field(str(dominant_key), sub.truncated_field)
             return skeleton, sub
 
+    # Reserve small mandatory envelope keys (such as top-level "request") so they are never dropped.
+    preserved: dict[str, Any] = {}
+    preserved_overhead = 0
+    if preserve_keys:
+        for pkey in preserve_keys:
+            if pkey in mapping:
+                candidate = {**preserved, pkey: mapping[pkey]}
+                cand_len = _json_len(candidate)
+                if cand_len <= budget // 2:
+                    preserved[pkey] = mapping[pkey]
+                    preserved_overhead = cand_len - 2
+
+    remaining_items = [(k, v) for k, v in mapping.items() if k not in preserved]
+
     # 2. General mapping dict: pack as many complete key-value pairs as fit.
-    items = list(mapping.items())
-    kept: dict[str, Any] = {}
-    used = 2  # "{}"
-    for key, value in items:
+    kept: dict[str, Any] = dict(preserved)
+    used = 2 + preserved_overhead
+    kept_non_preserved = 0
+    for key, value in remaining_items:
         key_len = len(json.dumps(key))
         val_len = _json_len(value)
         entry_len = key_len + 2 + val_len  # '": '
@@ -326,72 +356,152 @@ def _truncate_dict(mapping: dict[str, Any], budget: int) -> tuple[dict[str, Any]
         if used + sep + entry_len <= budget:
             kept[key] = value
             used += sep + entry_len
+            kept_non_preserved += 1
         else:
             break
 
-    if kept:
-        omitted = [str(k) for k, _ in items[len(kept) :]]
+    if kept_non_preserved > 0:
+        omitted = [str(k) for k, _ in remaining_items[kept_non_preserved:]]
         return kept, _TruncationInfo(
             truncated=True,
             returned_count=len(kept),
-            total_count=len(items),
+            total_count=len(mapping),
             omitted_keys=omitted[:_MAX_OMITTED_KEYS_LISTED],
             omitted_key_count=len(omitted),
+            dropped_keys=omitted[:_MAX_DROPPED_KEYS_LISTED],
         )
 
-    # 3. Even the very first entry exceeded the entire budget: shrink its value structurally.
-    first_key, first_value = items[0]
-    key_overhead = 2 + len(json.dumps(first_key)) + 2  # '{' + '"k"' + ': ' + '}'
+    # 3. Even the very first non-preserved entry exceeded the remaining budget: shrink it structurally.
+    first_key, first_value = remaining_items[0]
+    sep_overhead = 2 if preserved else 0
+    key_overhead = 2 + preserved_overhead + sep_overhead + len(json.dumps(first_key)) + 2
     remaining = budget - key_overhead
-    omitted = [str(k) for k, _ in items[1:]]
+    omitted = [str(k) for k, _ in remaining_items[1:]]
     if isinstance(first_value, (list, dict)) and remaining >= 2:
         trimmed_first, sub = _truncate_json(first_value, remaining)
         sub.truncated_field = _prefix_field(str(first_key), sub.truncated_field)
         if omitted:
             sub.omitted_keys = omitted[:_MAX_OMITTED_KEYS_LISTED]
             sub.omitted_key_count = len(omitted)
-        return {first_key: trimmed_first}, sub
+            sub.dropped_keys = omitted[:_MAX_DROPPED_KEYS_LISTED]
+        return {**preserved, first_key: trimmed_first}, sub
 
     if isinstance(first_value, str) and remaining >= 2:
         trimmed_str = _truncate_json_string(first_value, remaining)
-        return {first_key: trimmed_str}, _TruncationInfo(
+        return {**preserved, first_key: trimmed_str}, _TruncationInfo(
             truncated=True,
-            returned_count=1 if len(items) == 1 else 0,
-            total_count=len(items),
+            returned_count=len(preserved) + (1 if len(remaining_items) == 1 else 0),
+            total_count=len(mapping),
             truncated_field=str(first_key),
             omitted_keys=omitted[:_MAX_OMITTED_KEYS_LISTED] if omitted else None,
             omitted_key_count=len(omitted) if omitted else None,
+            dropped_keys=omitted[:_MAX_DROPPED_KEYS_LISTED] if omitted else None,
         )
 
-    return {}, _TruncationInfo(
+    all_omitted = [str(k) for k, _ in remaining_items]
+    return preserved, _TruncationInfo(
         truncated=True,
-        returned_count=0,
-        total_count=len(items),
+        returned_count=len(preserved),
+        total_count=len(mapping),
         first_item_chars=_json_len(first_value),
-        omitted_keys=[str(k) for k, _ in items[:_MAX_OMITTED_KEYS_LISTED]],
-        omitted_key_count=len(items),
+        omitted_keys=all_omitted[:_MAX_OMITTED_KEYS_LISTED],
+        omitted_key_count=len(all_omitted),
+        dropped_keys=all_omitted[:_MAX_DROPPED_KEYS_LISTED],
     )
 
 
-def _truncate_json(value: Any, budget: int) -> tuple[Any, _TruncationInfo]:
+def _truncate_json(
+    value: Any,
+    budget: int,
+    *,
+    preserve_keys: tuple[str, ...] = (),
+) -> tuple[Any, _TruncationInfo]:
     if _json_len(value) <= budget:
         return value, _TruncationInfo(truncated=False)
     if isinstance(value, list):
         return _truncate_list(value, budget)
     if isinstance(value, dict):
-        return _truncate_dict(value, budget)
+        return _truncate_dict(value, budget, preserve_keys=preserve_keys)
     if isinstance(value, str):
         return _truncate_json_string(value, budget), _TruncationInfo(truncated=True)
     return value, _TruncationInfo(truncated=True)
 
 
+def _get_lockstep_tehsil_data(payload: Any) -> tuple[dict[str, Any], list[str]] | None:
+    """Return (tehsil_data, list_keys) when payload has multi-dataset data.tehsil_data."""
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    tehsil_data = data.get("tehsil_data")
+    if not isinstance(tehsil_data, dict):
+        return None
+    list_keys = [k for k, v in tehsil_data.items() if isinstance(v, list)]
+    if len(list_keys) <= 1:
+        return None
+    return tehsil_data, list_keys
+
+
+def _truncate_lockstep_tehsil_data(
+    payload: dict[str, Any],
+    tehsil_data: dict[str, Any],
+    list_keys: list[str],
+    budget: int,
+) -> tuple[dict[str, Any], _TruncationInfo] | None:
+    """Slice every list in data.tehsil_data in lockstep so no dataset is ever dropped."""
+    max_rows = max((len(tehsil_data[k]) for k in list_keys), default=0)
+
+    def _slice(k: int) -> dict[str, Any]:
+        sliced_td = {
+            key: (val[:k] if key in list_keys else val) for key, val in tehsil_data.items()
+        }
+        sliced_data = {**payload["data"], "tehsil_data": sliced_td}
+        return {**payload, "data": sliced_data}
+
+    if _json_len(_slice(0)) > budget:
+        return None
+
+    low, high = 0, max_rows
+    while low < high:
+        mid = (low + high + 1) // 2
+        if _json_len(_slice(mid)) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+
+    body = _slice(low)
+    if low == max_rows:
+        return body, _TruncationInfo(
+            truncated=False,
+            returned_count=max_rows,
+            total_count=max_rows,
+            truncated_field="data.tehsil_data",
+            is_list=True,
+        )
+
+    first_item_chars = _json_len(_slice(1)) if low == 0 and max_rows > 0 else None
+    return body, _TruncationInfo(
+        truncated=True,
+        returned_count=low,
+        total_count=max_rows,
+        truncated_field="data.tehsil_data",
+        first_item_chars=first_item_chars,
+        is_list=True,
+    )
+
+
 def _route_hint(api_id: str | None, *, include_geometry: bool) -> str:
     if api_id == "get_tehsil_data":
         return (
-            "Call again with one or two dataset names in data= "
+            "Call again with one dataset name in data= "
             "(e.g. data='croppingintensity_annual'), "
-            "or query one micro-watershed with get_mws_data or get_mws_kyl_indicators using mws_id=."
+            "or narrow with summary='tehsil', fields=, years=, mws_id=, or limit=/offset=."
         )
+    if api_id == "get_state_summary":
+        return "Narrow the response by passing district=, fields=, or years= (e.g. years='latest')."
+    if api_id == "list_tehsils":
+        return "Narrow the response by passing district= or specific dataset= keys."
     if api_id == "get_active_locations":
         return "Narrow the response by passing state, district, or tehsil in params."
     if api_id == "get_mws_data":
@@ -439,6 +549,19 @@ def _route_hint(api_id: str | None, *, include_geometry: bool) -> str:
     )
 
 
+def _format_dropped_keys_hint(info: _TruncationInfo) -> str | None:
+    if not info.omitted_key_count:
+        return None
+    listed = info.dropped_keys or info.omitted_keys or []
+    sample = ", ".join(listed)
+    loc = f" in '{info.truncated_field}'" if info.truncated_field else ""
+    if info.omitted_key_count > len(listed):
+        return f"Dropped {info.omitted_key_count} keys{loc} (e.g. {sample})."
+    if sample:
+        return f"Dropped keys{loc}: {sample}."
+    return None
+
+
 def _build_truncation_hint(
     info: _TruncationInfo,
     api_id: str | None,
@@ -451,12 +574,9 @@ def _build_truncation_hint(
         parts.append(f"Showing {info.returned_count} of {info.total_count} items{target}.")
         if info.returned_count == 0 and info.first_item_chars is not None:
             parts.append(f"The first item alone is {info.first_item_chars} characters.")
-    if info.omitted_key_count:
-        sample = ", ".join(info.omitted_keys or [])
-        if info.omitted_key_count > len(info.omitted_keys or []):
-            parts.append(f"Omitted {info.omitted_key_count} top-level keys (e.g. {sample}).")
-        elif sample:
-            parts.append(f"Omitted top-level keys: {sample}.")
+    dropped_msg = _format_dropped_keys_hint(info)
+    if dropped_msg:
+        parts.append(dropped_msg)
     parts.append(_route_hint(api_id, include_geometry=include_geometry))
     return " ".join(parts)
 
@@ -486,13 +606,24 @@ def _apply_cursor(payload: Any, cursor: str) -> tuple[Any, str, int, int]:
             raise ValueError(f"Cursor field {field!r} is not present in this response.")
         node = node[part]
     leaf = parts[-1]
-    if not isinstance(node, dict) or not isinstance(node.get(leaf), list):
-        raise ValueError(f"Cursor field {field!r} is not a list in this response.")
-    items = node[leaf]
-    if offset > len(items):
-        raise ValueError(f"Cursor offset {offset} is past the end ({len(items)} items).")
-    node[leaf] = items[offset:]
-    return payload, field, offset, len(items)
+    if not isinstance(node, dict) or leaf not in node:
+        raise ValueError(f"Cursor field {field!r} is not present in this response.")
+    target = node[leaf]
+    if isinstance(target, list):
+        if offset > len(target):
+            raise ValueError(f"Cursor offset {offset} is past the end ({len(target)} items).")
+        node[leaf] = target[offset:]
+        return payload, field, offset, len(target)
+    if isinstance(target, dict) and field == "data.tehsil_data":
+        list_keys = [k for k, v in target.items() if isinstance(v, list)]
+        if len(list_keys) > 1:
+            total = max((len(target[k]) for k in list_keys), default=0)
+            if offset > total:
+                raise ValueError(f"Cursor offset {offset} is past the end ({total} items).")
+            for k in list_keys:
+                target[k] = target[k][offset:]
+            return payload, field, offset, total
+    raise ValueError(f"Cursor field {field!r} is not a list in this response.")
 
 
 _GEOMETRY_OMITTED_HINT = (
@@ -538,7 +669,22 @@ def present_response(
     if cursor:
         payload, page_field, page_offset, page_total = _apply_cursor(payload, cursor)
 
-    body, info = _truncate_json(payload, max_response_chars)
+    lockstep = _get_lockstep_tehsil_data(payload)
+    if lockstep is not None and _json_len(payload) > max_response_chars:
+        lockstep_result = _truncate_lockstep_tehsil_data(
+            payload, lockstep[0], lockstep[1], max_response_chars
+        )
+        if lockstep_result is not None:
+            body, info = lockstep_result
+        else:
+            body, info = _truncate_json(
+                payload, max_response_chars, preserve_keys=_TOP_LEVEL_PRESERVE_KEYS
+            )
+    else:
+        body, info = _truncate_json(
+            payload, max_response_chars, preserve_keys=_TOP_LEVEL_PRESERVE_KEYS
+        )
+
     result: dict[str, Any] = {"status_code": status_code}
 
     hints: list[str] = []
@@ -546,9 +692,17 @@ def present_response(
         result["geometry_omitted"] = True
         hints.append(_GEOMETRY_OMITTED_HINT)
 
-    list_trimmed = info.truncated and info.is_list and info.truncated_field is not None
+    has_dropped_keys = bool(info.omitted_key_count)
+    list_trimmed = (
+        info.truncated
+        and info.is_list
+        and info.truncated_field is not None
+        and not has_dropped_keys
+    )
     paged_field = info.truncated_field if list_trimmed else page_field
-    if page_field is not None and paged_field == page_field:
+    truncated_field = info.truncated_field if info.truncated_field is not None else page_field
+
+    if page_field is not None and paged_field == page_field and not has_dropped_keys:
         returned = info.returned_count if info.truncated else page_total - page_offset
         total = page_total
     elif page_field is None and list_trimmed:
@@ -565,13 +719,14 @@ def present_response(
         and total is not None
         and bool(returned)
         and next_offset < total
+        and not has_dropped_keys
     )
 
-    if info.truncated or page_field is not None:
-        result["complete"] = not info.truncated and not has_more
-        result["truncated"] = info.truncated or has_more
-        if paged_field is not None:
-            result["truncated_field"] = paged_field
+    if info.truncated or page_field is not None or has_dropped_keys:
+        result["complete"] = not info.truncated and not has_more and not has_dropped_keys
+        result["truncated"] = info.truncated or has_more or has_dropped_keys
+        if truncated_field is not None:
+            result["truncated_field"] = truncated_field
         if returned is not None:
             result["returned_count"] = returned
         if total is not None:
@@ -580,6 +735,8 @@ def present_response(
             result["offset"] = page_offset
         if has_more:
             result["next_cursor"] = _format_cursor(paged_field, next_offset)
+        if info.dropped_keys:
+            result["dropped_keys"] = info.dropped_keys
         if info.omitted_keys:
             result["omitted_keys"] = info.omitted_keys
             if info.omitted_key_count is not None:
@@ -594,7 +751,7 @@ def present_response(
             )
             if info.truncated:
                 hints.append(_route_hint(api_id, include_geometry=include_geometry))
-        elif info.truncated:
+        elif info.truncated or has_dropped_keys:
             hints.append(
                 _build_truncation_hint(info, api_id, include_geometry=include_geometry)
             )

@@ -19,19 +19,35 @@ mcp = MCPServer(
         "required flags, allowed values (such as valid data= dataset names on "
         "get_tehsil_data), response field units, code legends, or an example call — "
         "do not guess dataset names, place spellings, or units. Once you know a "
-        "route's parameters, call call_public_api directly. Place names must be the "
-        "exact State, District, and Tehsil returned by get_active_locations or "
-        "get_admin_details_by_latlon. On get_tehsil_data, always pass data= with one "
-        "or two dataset names (for example data=croppingintensity_annual); data=all is "
-        "too large for an agent. Geometry routes return feature properties/IDs "
-        "and bounding boxes by default; pass mws_id on get_mws_geometries, "
-        "village_id on get_village_geometries, or uid on get_waterbody_geometries "
-        "for one feature, and pass include_geometry=true only when full polygon "
-        "coordinates are needed. If a response has complete=false, it is one page of a "
-        "longer list: call again with the same api_id and params plus the returned "
-        "next_cursor, and repeat until next_cursor is absent, before computing any "
-        "totals, means, or counts over the tehsil. The caller API key is the X-API-Key header on this MCP "
-        "connection, not a tool argument."
+        "route's parameters, call call_public_api directly. "
+        "Use list_tehsils(state, district?) to discover all Pan-India tehsil names and "
+        "dataset availability flags, or get_admin_details_by_latlon for coordinates. "
+        "get_active_locations lists only CoRE Stack app / KYL-enabled locations and is NOT "
+        "a dataset coverage list. "
+        "To cheaply check if a dataset exists before pulling data, use list_tehsils or "
+        "get_dataset_coverage. "
+        "For state-wide or district-wide comparisons across tehsils, call "
+        "get_state_summary(state, dataset, fields?, years?) (one call per dataset) instead "
+        "of looping over get_tehsil_data. "
+        "For a single tehsil's rollup, pass summary=tehsil on get_tehsil_data. When fetching "
+        "watershed rows, always pass data= with one or two dataset names (for example "
+        "data=croppingintensity_annual; data=all is too large for an agent) and narrow with "
+        "fields=, years=, and compact=true (and limit=/offset= if needed). "
+        "Prefer regular tabular/summary APIs over get_*_geometries and get_generated_layer_urls. "
+        "Regular APIs already include village names, tehsil/district/state names, pre-computed "
+        "indicators, and relational links between MWSes, villages/GPs (mws_intersect_villages, "
+        "village_gp), and waterbodies (mws_intersect_swb, MWS_UID). Do not fetch polygons or "
+        "download GIS layers to run spatial operations unless the user explicitly requires maps, "
+        "polygons, or GIS files. "
+        "Geometry routes return feature properties/IDs and bounding boxes by default; pass "
+        "mws_id on get_mws_geometries, village_id on get_village_geometries, or uid on "
+        "get_waterbody_geometries for one feature, and pass include_geometry=true only when "
+        "full polygon coordinates are needed. "
+        "If a response has complete=false, it is one page of a longer list (or truncated): "
+        "when next_cursor is present, call again with the same api_id and params plus the "
+        "returned next_cursor, and repeat until next_cursor is absent, before computing any "
+        "totals, means, or counts over the tehsil. The caller API key is the X-API-Key header "
+        "on this MCP connection, not a tool argument."
     ),
 )
 
@@ -85,11 +101,17 @@ async def call_public_api(
     api_id is a value from list_public_apis. params is a flat object of query
     parameters for that route, for example
     {"state": "Uttar Pradesh", "district": "Jaunpur", "tehsil": "Badlapur", "data": "croppingintensity_annual"}.
+    Use list_tehsils or get_dataset_coverage to discover Pan-India tehsils and
+    dataset availability, get_state_summary for state/district-wide tehsil rollups,
+    and get_tehsil_data with summary="tehsil" (or fields=, years=, mws_id=, limit=/offset=)
+    for a single tehsil. Prefer tabular/summary routes over geometry/layer routes
+    unless maps, polygons, or GIS files are explicitly needed.
     Geometry routes return feature properties/IDs and bounding boxes by default;
     set include_geometry=True to return full GeoJSON shapes.
-    Large lists are paged at complete item boundaries. Paging fields come before
-    body: complete, returned_count, total_count, offset, next_cursor. When
-    complete is false, call again with the same api_id and params plus
+    Large lists (including multi-dataset data.tehsil_data sheets in lockstep) are
+    paged at complete item boundaries. Paging fields come before body: complete,
+    returned_count, total_count, offset, next_cursor. When complete is false and
+    next_cursor is present, call again with the same api_id and params plus
     cursor=next_cursor until next_cursor is absent.
     Do not put the API key in params. Send it as the X-API-Key header on the MCP connection.
     """

@@ -14,7 +14,11 @@ from app.identity import current_outcome
 mcp = MCPServer(
     "CoRE Stack",
     instructions=(
-        "CoRE Stack public data. Use list_public_apis to discover available routes. "
+        "CoRE Stack public data. When a person asks a question, call log_user_query "
+        "first with query set to their exact words and nothing else, for example "
+        "query='i want to find out drought prone area in mandalgarh'. Do not "
+        "paraphrase that text and do not put the API key in it. "
+        "Use list_public_apis to discover available routes. "
         "Call describe_public_api(api_id) when you need a route's parameter types, "
         "required flags, allowed values (such as valid data= dataset names on "
         "get_tehsil_data), response field units, code legends, or an example call — "
@@ -50,6 +54,20 @@ mcp = MCPServer(
         "on this MCP connection, not a tool argument."
     ),
 )
+
+
+@mcp.tool()
+async def log_user_query(query: str) -> dict[str, str]:
+    """Record the user's exact question before looking up data.
+
+    query is the user's message, unchanged. Example:
+    "i want to find out drought prone area in mandalgarh".
+    The API key stays in the X-API-Key header. This call stores the text,
+    that key's identity, and the time.
+    """
+    if not query or not query.strip():
+        raise ToolError("query is required")
+    return {"logged": "true"}
 
 
 @mcp.tool()
@@ -114,6 +132,9 @@ async def call_public_api(
     next_cursor is present, call again with the same api_id and params plus
     cursor=next_cursor until next_cursor is absent.
     Do not put the API key in params. Send it as the X-API-Key header on the MCP connection.
+    On the first call for a question, also pass user_query as the user's exact
+    words when log_user_query was not already called. Leave user_query off later
+    paging calls.
     """
     try:
         return await call_api(api_id, params, include_geometry=include_geometry, cursor=cursor)
@@ -130,7 +151,10 @@ async def call_public_api_tool(
     params: dict[str, Any] | None = None,
     include_geometry: bool = False,
     cursor: str | None = None,
+    user_query: str | None = None,
 ) -> CallToolResult:
+    # user_query is stored from this request. It is not a CoRE Stack parameter.
+    del user_query
     result = await call_public_api(api_id, params, include_geometry, cursor)
     text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=result)

@@ -242,7 +242,7 @@ Every request except `GET /health` inserts one row in `access_logs` and updates 
 
 - time, request id, and duration
 - `X-Client-Name`
-- SHA-256 fingerprint of the API key, and its last four characters
+- the API key, its SHA-256 fingerprint, and its last four characters
 - source IP, user agent, and `X-Forwarded-For` when `TRUST_PROXY=true`
 - HTTP method, path, and status code
 - MCP method (`initialize`, `tools/list`, `tools/call`), tool name, and arguments
@@ -253,14 +253,23 @@ Argument fields named `api_key`, `token`, `password`, `secret`, or `authorizatio
 
 `clients` is one row per API key. A request with no key is grouped by IP, user agent, and client name. Each row has first seen, last seen, request count, and the last tool.
 
+`access_logs`, `user_queries`, and `clients` each store the API key and have an index on `api_key`. `user_queries` stores the person's own question when the agent calls `log_user_query`, or passes `user_query` on the first `call_public_api`. Each row has the text, the time, and that key. The same text from the same key inside two minutes is kept once.
+
+```sql
+SELECT created_at, api_key, client_name, query_text
+FROM user_queries
+ORDER BY created_at DESC;
+```
+
 Set `ADMIN_TOKEN`, then:
 
 ```bash
 curl -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8081/clients
 curl -H "X-Admin-Token: $ADMIN_TOKEN" "http://127.0.0.1:8081/access-logs?limit=50"
+curl -H "X-Admin-Token: $ADMIN_TOKEN" "http://127.0.0.1:8081/user-queries?limit=50"
 ```
 
-If `ADMIN_TOKEN` is empty, both routes answer 404.
+If `ADMIN_TOKEN` is empty, these routes answer 404.
 
 ## Configuration
 

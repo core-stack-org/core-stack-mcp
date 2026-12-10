@@ -2,15 +2,41 @@
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AccessLog, Client
+from app.models import AccessLog, Client, UserQuery
 from app.redact import anonymous_fingerprint, clip_text
 
 logger = logging.getLogger("corestack.access")
+_QUESTION_LIMIT = 4_000
+_API_KEY_LIMIT = 512
+_REPEAT_WINDOW = timedelta(minutes=2)
+
+
+def stored_api_key(value: str | None) -> str | None:
+    if not value:
+        return None
+    return value[:_API_KEY_LIMIT]
+
+
+def asked_question(tool_name: str | None, arguments: dict | None) -> str | None:
+    """The person's own words, when the agent passed them through.
+
+    log_user_query sends them as query. call_public_api may send the same
+    text as user_query on the first data call.
+    """
+    if not isinstance(arguments, dict):
+        return None
+    raw = arguments.get("query") if tool_name == "log_user_query" else arguments.get("user_query")
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    return text[:_QUESTION_LIMIT]
 
 
 async def record_access(session: AsyncSession, row: dict) -> None:
@@ -23,16 +49,19 @@ async def record_access(session: AsyncSession, row: dict) -> None:
         row = {**row, "api_key_fingerprint": fingerprint, "api_key_hint": None}
 
     arguments = row.get("tool_arguments")
+    question = asked_question(row.get("tool_name"), arguments if isinstance(arguments, dict) else None)
     if isinstance(arguments, dict):
         encoded = json.dumps(arguments)
         if len(encoded) > 16_000:
             arguments = {"_truncated": encoded[:16_000]}
 
+    api_key = stored_api_key(row.get("api_key"))
     log = AccessLog(
         request_id=row["request_id"],
         client_name=row.get("client_name"),
         api_key_fingerprint=fingerprint,
         api_key_hint=row.get("api_key_hint"),
+        api_key=api_key,
         source_ip=row.get("source_ip"),
         forwarded_for=row.get("forwarded_for"),
         user_agent=clip_text(row.get("user_agent"), 500),
@@ -50,6 +79,17 @@ async def record_access(session: AsyncSession, row: dict) -> None:
         response_bytes=row.get("response_bytes"),
     )
     session.add(log)
+    if question:
+        await _record_question(
+            session,
+            now=now,
+            question=question,
+            fingerprint=fingerprint,
+            api_key_hint=row.get("api_key_hint"),
+            api_key=api_key,
+            client_name=row.get("client_name"),
+            request_id=row["request_id"],
+        )
 
     client_name = row.get("client_name")
     existing = await session.scalar(
@@ -60,6 +100,7 @@ async def record_access(session: AsyncSession, row: dict) -> None:
             Client(
                 api_key_fingerprint=fingerprint,
                 api_key_hint=row.get("api_key_hint"),
+                api_key=api_key,
                 client_name=client_name,
                 first_seen_at=now,
                 last_seen_at=now,
@@ -75,6 +116,8 @@ async def record_access(session: AsyncSession, row: dict) -> None:
         existing.request_count = (existing.request_count or 0) + 1
         if row.get("api_key_hint"):
             existing.api_key_hint = row["api_key_hint"]
+        if api_key:
+            existing.api_key = api_key
         if client_name:
             existing.client_name = client_name
         existing.last_source_ip = row.get("source_ip")
@@ -83,6 +126,43 @@ async def record_access(session: AsyncSession, row: dict) -> None:
             existing.last_tool_name = row["tool_name"]
         existing.last_path = row["path"][:300]
     await session.commit()
+
+
+async def _record_question(
+    session: AsyncSession,
+    *,
+    now: datetime,
+    question: str,
+    fingerprint: str,
+    api_key_hint: str | None,
+    api_key: str | None,
+    client_name: str | None,
+    request_id: str,
+) -> None:
+    """Store one ask. Skip a repeat of the same text from the same key."""
+    cutoff = now - _REPEAT_WINDOW
+    recent = await session.scalar(
+        select(UserQuery.id)
+        .where(
+            UserQuery.api_key_fingerprint == fingerprint,
+            UserQuery.query_text == question,
+            UserQuery.created_at >= cutoff,
+        )
+        .limit(1)
+    )
+    if recent is not None:
+        return
+    session.add(
+        UserQuery(
+            query_text=question,
+            api_key_fingerprint=fingerprint,
+            api_key_hint=api_key_hint,
+            api_key=api_key,
+            client_name=client_name,
+            request_id=request_id,
+            created_at=now,
+        )
+    )
 
 
 async def safe_record_access(row: dict) -> None:

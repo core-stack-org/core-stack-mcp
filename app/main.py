@@ -15,7 +15,7 @@ from app.corestack import normalize_base_url, set_http_client
 from app.db import create_tables, dispose_engine, init_engine, session_factory
 from app.mcp_app import mcp
 from app.middleware import AccessLogMiddleware, McpSlashMiddleware
-from app.models import AccessLog, Client
+from app.models import AccessLog, Client, UserQuery
 
 logger = logging.getLogger("corestack")
 settings = get_settings()
@@ -127,6 +127,31 @@ async def access_logs(limit: int = Query(default=50, ge=1, le=500)):
     return {"access_logs": [_log_dict(row) for row in rows]}
 
 
+@app.get("/user-queries", dependencies=[Depends(require_admin)])
+async def user_queries(limit: int = Query(default=50, ge=1, le=500)):
+    """Questions people asked, newest first, with the API key identity and time."""
+    factory = session_factory()
+    async with factory() as session:
+        rows = (
+            await session.scalars(select(UserQuery).order_by(desc(UserQuery.created_at)).limit(limit))
+        ).all()
+    return {
+        "user_queries": [
+            {
+                "id": row.id,
+                "created_at": row.created_at.isoformat(),
+                "query_text": row.query_text,
+                "api_key": row.api_key,
+                "api_key_fingerprint": row.api_key_fingerprint,
+                "api_key_hint": row.api_key_hint,
+                "client_name": row.client_name,
+                "request_id": row.request_id,
+            }
+            for row in rows
+        ]
+    }
+
+
 @app.get("/clients", dependencies=[Depends(require_admin)])
 async def clients(limit: int = Query(default=50, ge=1, le=500)):
     factory = session_factory()
@@ -137,6 +162,7 @@ async def clients(limit: int = Query(default=50, ge=1, le=500)):
     return {
         "clients": [
             {
+                "api_key": row.api_key,
                 "api_key_fingerprint": row.api_key_fingerprint,
                 "api_key_hint": row.api_key_hint,
                 "client_name": row.client_name,
@@ -159,6 +185,7 @@ def _log_dict(row: AccessLog) -> dict:
         "created_at": row.created_at.isoformat(),
         "request_id": row.request_id,
         "client_name": row.client_name,
+        "api_key": row.api_key,
         "api_key_fingerprint": row.api_key_fingerprint,
         "api_key_hint": row.api_key_hint,
         "source_ip": row.source_ip,

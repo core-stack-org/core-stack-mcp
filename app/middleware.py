@@ -126,6 +126,7 @@ class AccessLogMiddleware:
                 "client_name": identity.client_name,
                 "api_key_fingerprint": identity.api_key_fingerprint,
                 "api_key_hint": identity.api_key_hint,
+                "api_key": identity.api_key,
                 "source_ip": identity.source_ip,
                 "forwarded_for": identity.forwarded_for,
                 "user_agent": identity.user_agent,

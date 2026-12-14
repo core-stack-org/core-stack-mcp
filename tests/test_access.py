@@ -1,7 +1,9 @@
 import json
+import uuid
 
 import pytest
 
+from app.access import asked_question
 from app.catalog import public_api
 from app.corestack import CoreStackAPIError, call_api, normalize_base_url
 from app.identity import CallOutcome, RequestIdentity, identity_var, outcome_var
@@ -117,3 +119,48 @@ def test_health_and_access_log(http_client):
     people = http_client.get("/clients", headers={"X-Admin-Token": "test-admin"})
     assert people.status_code == 200
     assert any(item["client_name"] == "pytest-user" for item in people.json()["clients"])
+
+
+def test_asked_question_reads_the_users_words():
+    text = "i want to find out drought prone area in mandalgarh"
+    assert asked_question("log_user_query", {"query": f"  {text}  "}) == text
+    assert asked_question("call_public_api", {"api_id": "get_tehsil_data", "user_query": text}) == text
+    assert asked_question("call_public_api", {"api_id": "get_tehsil_data"}) is None
+    assert asked_question("log_user_query", {"query": "   "}) is None
+
+
+def test_user_query_is_logged_with_api_key_and_time(http_client):
+    key = "drought-user-key-4421"
+    fingerprint, hint = fingerprint_api_key(key)
+    question = f"i want to find out drought prone area in mandalgarh {uuid.uuid4()}"
+    denied = http_client.get("/user-queries")
+    assert denied.status_code == 401
+
+    logged = http_client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "log_user_query",
+                "arguments": {"query": question},
+            },
+        },
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "X-API-Key": key,
+            "X-Client-Name": "mandalgarh",
+        },
+    )
+    assert logged.status_code < 500
+
+    listed = http_client.get("/user-queries", headers={"X-Admin-Token": "test-admin"})
+    assert listed.status_code == 200
+    body = listed.json()
+    match = next(item for item in body["user_queries"] if item["query_text"] == question)
+    assert match["api_key"] == key
+    assert match["api_key_fingerprint"] == fingerprint
+    assert match["api_key_hint"] == hint
+    assert match["client_name"] == "mandalgarh"
+    assert match["created_at"]

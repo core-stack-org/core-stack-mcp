@@ -432,7 +432,9 @@ async def test_catalog_has_new_v2_routes_params_and_updated_guidance():
     assert "kharif_cropped_area" in notes_text
     assert "2017-2024 normal kharif area" in notes_text
     assert "lulc_vector" in notes_text
-    assert "13 = Plantation" in notes_text
+    assert "12-class" in notes_text
+    assert "Plantation" not in notes_text
+    assert "Plantation" not in str(tehsil["response"]["code_legends"])
     assert "missing_datasets" in notes_text
 
     # Geometry and layer routes include tabular-first guidance, and layer URLs note Level 3 LULC.

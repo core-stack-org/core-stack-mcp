@@ -80,6 +80,44 @@ def _mock_payload_for(api_id: str, params: dict[str, str]) -> dict:
                 ],
             },
         }
+    if api_id == "get_waterbodies_by_latlon":
+        return {
+            "status": "success",
+            "error_message": None,
+            "data": {
+                "location": {
+                    "State": "Uttar Pradesh",
+                    "District": "Jaunpur",
+                    "Tehsil": "Badlapur",
+                },
+                "query_point": {
+                    "latitude": float(params.get("latitude", 25.9)),
+                    "longitude": float(params.get("longitude", 82.45)),
+                },
+                "waterbodies": [
+                    {
+                        "UID": "1306013",
+                        "MWS_UID": "12_234647",
+                        "waterbody_name": "Talab",
+                        "area": 2.56,
+                        "distance_m": 142.35,
+                        "distance_km": 0.14,
+                        "latitude": 25.901245,
+                        "longitude": 82.450812,
+                    }
+                ],
+                "waterbody_units": {
+                    "UID": "id",
+                    "MWS_UID": "id",
+                    "waterbody_name": "name",
+                    "area": "ha",
+                    "distance_m": "m",
+                    "distance_km": "km",
+                    "latitude": "degrees",
+                    "longitude": "degrees",
+                },
+            },
+        }
     return {"status": "success", "error_message": None, "data": {"ok": True}}
 
 
@@ -166,6 +204,8 @@ async def test_every_catalog_example_call_runs_and_matches_schema(api):
         spec = specs_by_name[key]
         if spec.type == "number":
             assert isinstance(value, (int, float)) and not isinstance(value, bool)
+        elif spec.type == "integer":
+            assert isinstance(value, int) and not isinstance(value, bool)
         elif spec.type == "string":
             assert isinstance(value, str) and value.strip()
         if spec.allowed_values:

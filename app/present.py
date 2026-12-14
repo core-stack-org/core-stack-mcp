@@ -510,6 +510,8 @@ def _route_hint(api_id: str | None, *, include_geometry: bool) -> str:
         return "Narrow the response by passing specific fields=."
     if api_id == "get_waterbodies_data_by_admin":
         return "Call get_waterbody_data with a specific uid= to inspect one waterbody in full."
+    if api_id == "get_waterbodies_by_latlon":
+        return "Narrow the response by passing a smaller limit= (default 5, max 50)."
     if api_id == "get_mws_geometries":
         if include_geometry:
             return (

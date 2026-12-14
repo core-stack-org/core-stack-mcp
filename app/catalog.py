@@ -142,7 +142,8 @@ _TABULAR_FIRST_WHEN_TO_USE = (
     "When to use: only call when actual polygons, GIS downloads, or map rendering are strictly needed — "
     "do not fetch geometries/layers for analytics or spatial joins when tabular routes "
     "(get_tehsil_data, get_state_summary, mws_intersect_villages, village_gp, mws_intersect_swb, "
-    "get_waterbodies_data_by_admin) already provide the names, areas, and relational links."
+    "get_waterbodies_data_by_admin, get_waterbodies_by_latlon) already provide the names, areas, "
+    "distances, and relational links."
 )
 
 _WATERBODY_FIELDS: dict[str, str] = {
@@ -835,6 +836,64 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         ),
         response_fields=dict(_WATERBODY_FIELDS),
         notes=("Use UID from this response with get_waterbody_data to inspect one waterbody in full.",),
+    ),
+    PublicAPI(
+        "get_waterbodies_by_latlon",
+        "/api/v2/get_waterbodies_by_latlon/",
+        "Closest remotely sensed surface waterbodies (default 5, max 50) and their geodesic "
+        "distances (in meters and km) for a latitude and longitude. Resolves the containing "
+        "tehsil automatically; pass returned UID values to get_waterbodies_data_by_admin or "
+        "get_waterbody_geometries for full ZOI metrics or polygons.",
+        ("latitude", "longitude", "limit"),
+        parameter_specs=(
+            _LAT_REQ,
+            _LON_REQ,
+            ParameterSpec(
+                name="limit",
+                type="integer",
+                required=False,
+                description=(
+                    "Optional number of closest waterbodies to return (default: 5, min: 1, max: 50)."
+                ),
+                example=5,
+            ),
+        ),
+        example_call={
+            "api_id": "get_waterbodies_by_latlon",
+            "params": {
+                "latitude": 25.9,
+                "longitude": 82.45,
+                "limit": 5,
+            },
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data} with data.location "
+            "(State, District, Tehsil), data.query_point (latitude, longitude), "
+            "data.waterbodies (ordered nearest-first with geodesic distance_m and distance_km; "
+            "0 if inside a waterbody), and data.waterbody_units."
+        ),
+        response_fields={
+            "UID": (
+                "id (unique waterbody identifier; pass as uid to get_waterbodies_data_by_admin "
+                "or get_waterbody_geometries)"
+            ),
+            "MWS_UID": "id (micro-watershed identifier intersecting this waterbody)",
+            "mws_uid_list": (
+                "id_list (pipe-separated micro-watershed IDs intersecting this waterbody, when present)"
+            ),
+            "waterbody_name": "name (waterbody name, when available)",
+            "area": "ha (waterbody maximum surface area)",
+            "distance_m": (
+                "m (geodesic distance from query point to nearest edge of waterbody polygon; 0 if inside)"
+            ),
+            "distance_km": "km (geodesic distance in kilometers; 0 if inside)",
+            "latitude": "degrees (waterbody centroid latitude, WGS84)",
+            "longitude": "degrees (waterbody centroid longitude, WGS84)",
+        },
+        notes=(
+            "Distances are WGS84 geodesic distances from the query point to the nearest edge of each waterbody polygon (0 if the point lies inside a waterbody).",
+            "Pass returned UID(s) to get_waterbodies_data_by_admin or get_waterbody_geometries when full ZOI/cropping metrics or polygons are needed.",
+        ),
     ),
     PublicAPI(
         "get_waterbody_data",

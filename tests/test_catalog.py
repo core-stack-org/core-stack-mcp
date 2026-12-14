@@ -128,14 +128,31 @@ async def test_describe_tehsil_data_and_kyl_include_allowed_values_units_and_leg
 @pytest.mark.asyncio
 async def test_catalog_count_waterbody_geometries_and_updated_fields():
     apis = public_apis()
-    assert len(apis) == 16
+    assert len(apis) == 17
     api_ids = {api.id for api in apis}
     assert {
         "list_tehsils",
         "get_dataset_coverage",
         "get_state_summary",
+        "get_waterbodies_by_latlon",
         "get_waterbody_geometries",
     } <= api_ids
+
+    wb_latlon = await describe_public_api("get_waterbodies_by_latlon")
+    assert wb_latlon["path"] == "/api/v2/get_waterbodies_by_latlon/"
+    wb_latlon_params = {p["name"]: p for p in wb_latlon["parameters"]}
+    assert list(wb_latlon_params) == ["latitude", "longitude", "limit"]
+    assert wb_latlon_params["latitude"]["type"] == "number"
+    assert wb_latlon_params["latitude"]["required"] is True
+    assert wb_latlon_params["longitude"]["type"] == "number"
+    assert wb_latlon_params["longitude"]["required"] is True
+    assert wb_latlon_params["limit"]["type"] == "integer"
+    assert wb_latlon_params["limit"]["required"] is False
+    assert wb_latlon["response"]["fields"]["area"].startswith("ha ")
+    assert wb_latlon["response"]["fields"]["distance_m"].startswith("m ")
+    assert wb_latlon["response"]["fields"]["distance_km"].startswith("km ")
+    assert wb_latlon["response"]["fields"]["latitude"].startswith("degrees ")
+    assert wb_latlon["response"]["fields"]["longitude"].startswith("degrees ")
 
     wb_geom = await describe_public_api("get_waterbody_geometries")
     assert wb_geom["path"] == "/api/v2/get_waterbody_geometries/"
@@ -278,6 +295,91 @@ def test_geometry_truncation_hints_suggest_mws_id_and_village_id():
     )
     assert "uid=" in wb_compact_res["hint"]
     assert "waterbody or ZOI" in wb_compact_res["hint"]
+
+
+@pytest.mark.asyncio
+async def test_call_api_get_waterbodies_by_latlon_forwards_params_and_truncation_hint():
+    seen_requests: list[httpx.Request] = []
+    sample_waterbodies = [
+        {
+            "UID": f"13060{i:02d}",
+            "MWS_UID": "12_91477",
+            "waterbody_name": f"Talab {i}",
+            "area": 2.56,
+            "distance_m": 100.0 + i * 25.0,
+            "distance_km": round((100.0 + i * 25.0) / 1000.0, 2),
+            "latitude": 25.901,
+            "longitude": 82.451,
+        }
+        for i in range(10)
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "error_message": None,
+                "data": {
+                    "location": {
+                        "State": "Uttar Pradesh",
+                        "District": "Jaunpur",
+                        "Tehsil": "Badlapur",
+                    },
+                    "query_point": {"latitude": 25.9, "longitude": 82.45},
+                    "waterbodies": sample_waterbodies[:2],
+                    "waterbody_units": {
+                        "UID": "id",
+                        "MWS_UID": "id",
+                        "waterbody_name": "name",
+                        "area": "ha",
+                        "distance_m": "m",
+                        "distance_km": "km",
+                        "latitude": "degrees",
+                        "longitude": "degrees",
+                    },
+                },
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as mock_client:
+        set_http_client(mock_client)
+        id_tok, out_tok = _set_test_identity()
+        try:
+            res = await call_api(
+                "get_waterbodies_by_latlon",
+                {"latitude": 25.9, "longitude": 82.45, "limit": 2},
+            )
+            assert res["status_code"] == 200
+            assert len(res["body"]["data"]["waterbodies"]) == 2
+            assert seen_requests[0].url.path == "/api/v2/get_waterbodies_by_latlon/"
+            assert dict(seen_requests[0].url.params) == {
+                "latitude": "25.9",
+                "longitude": "82.45",
+                "limit": "2",
+            }
+        finally:
+            identity_var.reset(id_tok)
+            outcome_var.reset(out_tok)
+            set_http_client(None)
+
+    with pytest.raises(ValueError, match="Unexpected parameters"):
+        _clean_params(
+            public_api("get_waterbodies_by_latlon"),
+            {"latitude": 25.9, "longitude": 82.45, "state": "Uttar Pradesh"},
+        )
+
+    truncated = present_response(
+        {"status": "success", "error_message": None, "data": {"waterbodies": sample_waterbodies}},
+        200,
+        max_response_chars=450,
+        api_id="get_waterbodies_by_latlon",
+        include_geometry=False,
+    )
+    assert truncated["truncated"] is True
+    assert "limit=" in truncated["hint"]
 
 
 def test_extract_and_sync_from_openapi3_spec():

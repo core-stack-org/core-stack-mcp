@@ -229,6 +229,7 @@ Large list responses are paged at complete item boundaries rather than cut mid-J
 | `get_mws_geometries` | `state`, `district`, `tehsil`, `mws_id` | Micro-watershed properties/IDs and bounding boxes (one feature with `mws_id`; full polygons with `include_geometry=true`) |
 | `get_village_geometries` | `state`, `district`, `tehsil`, `village_id` | Village properties/IDs and bounding boxes (one feature with `village_id`; full polygons with `include_geometry=true`) |
 | `get_waterbodies_data_by_admin` | `state`, `district`, `tehsil` | Waterbodies in the tehsil, with seasonal water, zone of influence, and cropping intensity |
+| `get_waterbodies_by_latlon` | `latitude`, `longitude`, `limit` (`limit` optional, default 5, max 50) | Closest remotely sensed waterbodies to a point with geodesic distances (`distance_m`, `distance_km`) |
 | `get_waterbody_data` | `state`, `district`, `tehsil`, `uid` | One waterbody, same fields as the tehsil list |
 | `get_waterbody_geometries` | `state`, `district`, `tehsil`, `uid`, `layer` | Waterbody or Zone-of-Influence (ZOI) properties/IDs and bounding boxes (one feature with `uid`; full polygons with `include_geometry=true`) |
 

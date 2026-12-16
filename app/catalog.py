@@ -64,12 +64,14 @@ class PublicAPI:
     response_fields: dict[str, str] = field(default_factory=dict)
     code_legends: dict[str, dict[str, str]] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
+    method: str = "GET"
 
     def describe_dict(self) -> dict[str, Any]:
         specs = self.parameter_specs or tuple(ParameterSpec(name=p) for p in self.parameters)
         out: dict[str, Any] = {
             "id": self.id,
             "path": self.path,
+            "method": self.method,
             "description": self.description,
             "parameters": [spec.to_dict() for spec in specs],
             "example_call": self.example_call,
@@ -234,6 +236,280 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "Use this (not get_active_locations) to discover Pan-India tehsil names and dataset availability.",
             "Pass exact State, District, and Tehsil names returned here on all other dataset routes.",
         ),
+    ),
+    PublicAPI(
+        "list_basins",
+        "/api/v2/list_basins/",
+        "List all India-WRIS river basins and their sub-basins with canonical names, codes "
+        "(basin_code, sub_basin_code), overlapping tehsil counts, deduplicated micro-watershed "
+        "counts, total areas, and states spanned. Pass optional basin= (name, alias, or code — "
+        "minor typos are fuzzy-matched) to inspect one basin.",
+        ("basin", "include_sub_basins"),
+        parameter_specs=(
+            ParameterSpec(
+                name="basin",
+                type="string",
+                required=False,
+                description=(
+                    "Optional river basin name, alias, or India-WRIS code (e.g. 'Godavari', "
+                    "'Ganga', '2A', '03'). Minor misspellings and aliases (e.g. 'Ganges', "
+                    "'Kaveri', 'Godavri') are fuzzy-matched; ambiguous names return ranked suggestions."
+                ),
+                example="Godavari",
+            ),
+            ParameterSpec(
+                name="include_sub_basins",
+                type="boolean",
+                required=False,
+                description="Set false to return top-level basin totals without nested sub_basins (default: true).",
+                example=True,
+            ),
+        ),
+        example_call={
+            "api_id": "list_basins",
+            "params": {"basin": "Godavari"},
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data} with data.basins "
+            "(canonical India-WRIS basin_code, basin_name, sub_basins list, tehsil_count, "
+            "unique_mws_count, total_area_ha, states) and optional data.match_info."
+        ),
+        response_fields={
+            "basin_code": "code (India-WRIS river basin code, e.g. '2A', '03')",
+            "basin_name": "name (canonical India-WRIS river basin name)",
+            "sub_basin_code": "code (India-WRIS sub-basin code, e.g. 'IND', 'YAU')",
+            "sub_basin_name": "name (canonical India-WRIS sub-basin name)",
+            "sub_basin_count": "count (number of sub-basins in the basin)",
+            "tehsil_count": "count (number of overlapping tehsils)",
+            "unique_mws_count": "count (deduplicated micro-watershed count)",
+            "total_area_ha": "ha (deduplicated micro-watershed area sum)",
+            "states": "list (states spanned by the basin or sub-basin)",
+            "match_info": "object (exact/code/alias/fuzzy resolution details when basin= is passed)",
+        },
+        notes=(
+            "Call with no parameters to list all India-WRIS basins and sub-basins before calling list_basin_tehsils.",
+            "Always check data.match_info when fuzzy-matching user-supplied river names.",
+        ),
+    ),
+    PublicAPI(
+        "list_basin_tehsils",
+        "/api/v2/list_basin_tehsils/",
+        "List every SOI tehsil overlapping an India-WRIS river basin and/or sub-basin, with exact "
+        "state/district/tehsil names for dataset routes, per-tehsil in-basin MWS counts and share %, "
+        "optional dataset availability flags, and optional paginated deduplicated micro-watershed IDs "
+        "(include_mws=true). Supports fuzzy name matching and sub-basin-only lookup without naming the parent basin.",
+        (
+            "basin",
+            "sub_basin",
+            "state",
+            "district",
+            "dataset",
+            "include_datasets",
+            "include_mws",
+            "limit",
+            "offset",
+        ),
+        parameter_specs=(
+            ParameterSpec(
+                name="basin",
+                type="string",
+                required=False,
+                description=(
+                    "River basin name, alias, or India-WRIS code (e.g. 'Ganga', 'Godavari', '2A'). "
+                    "At least one of basin or sub_basin is required."
+                ),
+                example="Godavari",
+            ),
+            ParameterSpec(
+                name="sub_basin",
+                type="string",
+                required=False,
+                description=(
+                    "River sub-basin name, alias, or India-WRIS code (e.g. 'Indravati', 'Yamuna Upper', 'IND'). "
+                    "Can be passed alone without basin (the parent basin is resolved automatically). "
+                    "Ambiguous names like 'Yamuna' return 404 with ranked candidate suggestions."
+                ),
+                example="Indravati",
+            ),
+            ParameterSpec(
+                name="state",
+                type="string",
+                required=False,
+                description="Optional state name filter to narrow overlapping tehsils and MWSes.",
+                example="Chhattisgarh",
+            ),
+            ParameterSpec(
+                name="district",
+                type="string",
+                required=False,
+                description="Optional district name filter (requires state).",
+                example="Bastar",
+            ),
+            ParameterSpec(
+                name="dataset",
+                type="string",
+                required=False,
+                description=(
+                    "Optional comma-separated canonical dataset keys to include per-tehsil boolean "
+                    "availability flags (e.g. 'croppingintensity_annual,hydrological_annual')."
+                ),
+                example="croppingintensity_annual",
+                allowed_values=_DATASET_COVERAGE_ALLOWED_VALUES,
+                aliases=TEHSIL_DATA_ALIASES,
+            ),
+            ParameterSpec(
+                name="include_datasets",
+                type="boolean",
+                required=False,
+                description=(
+                    "Set true to include boolean availability flags for all datasets per tehsil "
+                    "(default: false to keep large basin responses compact)."
+                ),
+                example=False,
+            ),
+            ParameterSpec(
+                name="include_mws",
+                type="boolean",
+                required=False,
+                description=(
+                    "Set true to include paginated deduplicated micro-watershed IDs (mws_id, watershed_code, "
+                    "area_in_ha, sub_basin_code, tehsil_paths). Keep false for whole-basin queries unless needed."
+                ),
+                example=False,
+            ),
+            ParameterSpec(
+                name="limit",
+                type="integer",
+                required=False,
+                description="Max micro-watershed rows returned when include_mws=true (default: 500, max: 5000).",
+                example=500,
+            ),
+            ParameterSpec(
+                name="offset",
+                type="integer",
+                required=False,
+                description="0-based offset for paginating data.mws when include_mws=true.",
+                example=0,
+            ),
+        ),
+        example_call={
+            "api_id": "list_basin_tehsils",
+            "params": {"sub_basin": "Indravati"},
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data} with matched basin/sub-basin metadata, "
+            "data.match_info, data.states, data.unique_mws_count, data.total_area_ha, data.tehsils "
+            "(each with mws_count_in_basin, total_tehsil_mws_count, mws_share_pct, area_in_basin_ha), "
+            "and optional paginated data.mws + data.mws_pagination."
+        ),
+        response_fields={
+            "basin_code": "code (matched India-WRIS basin code)",
+            "basin_name": "name (canonical India-WRIS basin name)",
+            "sub_basin_code": "code (matched India-WRIS sub-basin code when filtered)",
+            "sub_basin_name": "name (canonical India-WRIS sub-basin name when filtered)",
+            "match_info": "object (exact/code/alias/fuzzy/inferred resolution details)",
+            "state": "name (exact SOI state name for dataset routes)",
+            "district": "name (exact SOI district name for dataset routes)",
+            "tehsil": "name (exact SOI tehsil name for dataset routes)",
+            "mws_count_in_basin": "count (micro-watersheds of this tehsil lying inside the basin/sub-basin)",
+            "total_tehsil_mws_count": "count (total micro-watersheds in this tehsil)",
+            "mws_share_pct": "% (share of this tehsil's micro-watersheds inside the basin/sub-basin)",
+            "area_in_basin_ha": "ha (area of in-basin micro-watersheds for this tehsil)",
+            "unique_mws_count": "count (deduplicated micro-watershed total across filtered scope)",
+            "total_area_ha": "ha (deduplicated micro-watershed area sum across filtered scope)",
+        },
+        notes=(
+            "At least one of basin or sub_basin is required; sub_basin alone resolves its parent basin automatically.",
+            "Keep include_mws=false on large basins (like Ganga) unless MWS UIDs are explicitly needed; filter by state= or sub_basin= when requesting MWS lists.",
+            "For partially overlapping tehsils (mws_share_pct < 100), pass the in-basin mws_id values to get_tehsil_data when you need strictly in-basin watershed rows.",
+        ),
+    ),
+    PublicAPI(
+        "batch_lookup_by_latlon",
+        "/api/v2/batch_lookup_by_latlon/",
+        "Batch-resolve up to 500 (latitude, longitude) coordinates in one POST request to get "
+        "SOI admin details (State, District, Tehsil), micro-watershed ID (mws_id), India-WRIS "
+        "river basin/sub-basin, and/or nearest surface waterbodies with geodesic distances. "
+        "Always use this instead of looping get_admin_details_by_latlon, get_mwsid_by_latlon, "
+        "or get_waterbodies_by_latlon when resolving 2 or more coordinates.",
+        ("points", "include", "waterbody_limit"),
+        parameter_specs=(
+            ParameterSpec(
+                name="points",
+                type="array",
+                required=True,
+                description=(
+                    "Non-empty list of 1 to 500 coordinate objects: "
+                    "[{\"id\": \"site_1\", \"latitude\": 25.9, \"longitude\": 82.45}, ...]. "
+                    "'id' is optional (echoed back in results; defaults to 0-based index). "
+                    "Split larger lists into chunks of at most 500."
+                ),
+                example=[
+                    {"id": "site_1", "latitude": 25.9, "longitude": 82.45},
+                    {"id": "site_2", "latitude": 25.91, "longitude": 82.46},
+                ],
+            ),
+            ParameterSpec(
+                name="include",
+                type="array",
+                required=False,
+                description=(
+                    "Optional list of sections to resolve per point (default: [\"admin\", \"mws\"]). "
+                    "Only include \"waterbodies\" when nearest waterbody distances are needed."
+                ),
+                example=["admin", "mws", "basin"],
+                allowed_values={
+                    "admin": "SOI State, District, and Tehsil names",
+                    "mws": "Containing micro-watershed UID (mws_id) and watershed_code",
+                    "basin": "India-WRIS river basin and sub-basin code & name",
+                    "waterbodies": "Closest surface waterbodies sorted by WGS84 geodesic distance",
+                },
+            ),
+            ParameterSpec(
+                name="waterbody_limit",
+                type="integer",
+                required=False,
+                description=(
+                    "Closest waterbodies to return per point when \"waterbodies\" is included "
+                    "(default: 5, min: 1, max: 50)."
+                ),
+                example=5,
+            ),
+        ),
+        example_call={
+            "api_id": "batch_lookup_by_latlon",
+            "params": {
+                "points": [
+                    {"id": "site_1", "latitude": 25.9, "longitude": 82.45},
+                    {"id": "site_2", "latitude": 25.91, "longitude": 82.46},
+                ],
+                "include": ["admin", "mws", "basin"],
+            },
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data} with data.total_points, "
+            "data.resolved_count, data.error_count, data.tehsils_touched, data.results "
+            "(ordered per-point objects with status ok/partial/error and requested sections), "
+            "and optional data.waterbody_units."
+        ),
+        response_fields={
+            "total_points": "count (number of input coordinates submitted)",
+            "resolved_count": "count (points resolved with status ok or partial)",
+            "error_count": "count (points that failed validation or fell outside SOI boundaries)",
+            "tehsils_touched": "count (distinct tehsils loaded across the batch)",
+            "results": "list (ordered per-point results echoing id, latitude, longitude, status, admin, mws_id, basin, waterbodies)",
+            "status": "status (ok, partial, or error for an individual point)",
+            "admin": "object (State, District, Tehsil names ready for other dataset routes)",
+            "mws_id": "id (micro-watershed UID containing the point)",
+            "basin": "object (basin_code, basin_name, sub_basin_code, sub_basin_name)",
+            "waterbodies": "list (nearest surface waterbodies with distance_m, distance_km, area, UID, MWS_UID)",
+        },
+        notes=(
+            "Uses POST with a JSON body — pass points, include, and waterbody_limit inside call_public_api params.",
+            "Maximum 500 points per call; chunk larger coordinate sets into batches of 500.",
+            "Partial results are preserved: one invalid or out-of-India point returns status='error' for that entry without failing valid points.",
+        ),
+        method="POST",
     ),
     PublicAPI(
         "get_dataset_coverage",
@@ -1036,10 +1312,72 @@ def _resolve_ref(spec: dict[str, Any], item: Any) -> dict[str, Any] | None:
     return target if isinstance(target, dict) else None
 
 
+def _body_param_specs_for_post_op(
+    spec: dict[str, Any], post_op: dict[str, Any]
+) -> tuple[ParameterSpec, ...]:
+    """Extract top-level JSON body ParameterSpecs from Swagger 2.0 or OpenAPI 3.0 POST op."""
+    body_schema: dict[str, Any] | None = None
+
+    # OpenAPI 3.0 requestBody
+    req_body = _resolve_ref(spec, post_op.get("requestBody"))
+    if isinstance(req_body, dict):
+        content = req_body.get("content")
+        if isinstance(content, dict):
+            json_ct = content.get("application/json")
+            if isinstance(json_ct, dict):
+                body_schema = _resolve_ref(spec, json_ct.get("schema"))
+
+    # Swagger 2.0 in="body" parameter
+    if body_schema is None and isinstance(post_op.get("parameters"), list):
+        for entry in post_op["parameters"]:
+            resolved = _resolve_ref(spec, entry)
+            if resolved and resolved.get("in") == "body":
+                body_schema = _resolve_ref(spec, resolved.get("schema"))
+                break
+
+    if not isinstance(body_schema, dict):
+        return ()
+
+    props = body_schema.get("properties")
+    if not isinstance(props, dict):
+        return ()
+
+    required_set = set(body_schema.get("required") or [])
+    specs: list[ParameterSpec] = []
+    for name, raw_prop in props.items():
+        prop = _resolve_ref(spec, raw_prop)
+        if not isinstance(name, str) or not name or not isinstance(prop, dict):
+            continue
+        prop_type = prop.get("type") or "string"
+        items = _resolve_ref(spec, prop.get("items")) if isinstance(prop.get("items"), dict) else {}
+        enum_vals = prop.get("enum") or (items.get("enum") if isinstance(items, dict) else None)
+        allowed = (
+            {str(v): "" for v in enum_vals}
+            if isinstance(enum_vals, list) and enum_vals
+            else None
+        )
+        specs.append(
+            ParameterSpec(
+                name=name,
+                type=str(prop_type),
+                required=name in required_set,
+                description=str(prop.get("description") or "").strip(),
+                example=prop.get("example"),
+                allowed_values=allowed,
+            )
+        )
+    return tuple(specs)
+
+
 def _query_param_specs_for_path_item(
-    spec: dict[str, Any], path_item: Any
+    spec: dict[str, Any], path_item: Any, *, method: str = "GET"
 ) -> tuple[ParameterSpec, ...]:
     if not isinstance(path_item, dict):
+        return ()
+    if method.upper() == "POST":
+        post_op = path_item.get("post")
+        if isinstance(post_op, dict):
+            return _body_param_specs_for_post_op(spec, post_op)
         return ()
     raw_params: list[Any] = []
     if isinstance(path_item.get("parameters"), list):
@@ -1107,7 +1445,7 @@ def extract_openapi_parameter_specs(spec: dict[str, Any]) -> dict[str, tuple[Par
         path_item = by_norm_path.get(_normalize_path(api.path))
         if path_item is None:
             continue
-        specs = _query_param_specs_for_path_item(spec, path_item)
+        specs = _query_param_specs_for_path_item(spec, path_item, method=api.method)
         if specs:
             extracted[api.id] = specs
     return extracted

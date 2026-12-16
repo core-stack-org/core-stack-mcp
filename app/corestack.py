@@ -20,7 +20,7 @@ logger = logging.getLogger("corestack.upstream")
 
 _client: httpx.AsyncClient | None = None
 
-_CacheKey = tuple[str, str, tuple[tuple[str, str], ...], str]
+_CacheKey = tuple[str, str, str, str]
 _CacheEntry = tuple[float, int, bytes, str]
 _upstream_cache: OrderedDict[_CacheKey, _CacheEntry] = OrderedDict()
 
@@ -51,9 +51,13 @@ def set_http_client(client: httpx.AsyncClient | None) -> None:
     clear_upstream_cache()
 
 
-def _cache_key(base_url: str, api_id: str, query: dict[str, str], api_key: str) -> _CacheKey:
+def _cache_key(
+    base_url: str, api_id: str, payload: dict[str, Any], api_key: str
+) -> _CacheKey:
     key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
-    return (base_url, api_id, tuple(sorted(query.items())), key_hash)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    payload_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return (base_url, api_id, payload_hash, key_hash)
 
 
 def _cache_get(key: _CacheKey) -> tuple[int, bytes, str] | None:
@@ -123,13 +127,20 @@ def _api_key() -> str | None:
     return fallback or None
 
 
-def _clean_params(api: PublicAPI, params: dict[str, Any] | None) -> dict[str, str]:
+def _clean_params(api: PublicAPI, params: dict[str, Any] | None) -> dict[str, Any]:
     if not params:
         return {}
     unknown = sorted(set(params) - set(api.parameters))
     if unknown:
         allowed = ", ".join(api.parameters) or "(none)"
         raise ValueError(f"Unexpected parameters {unknown}. {api.id} accepts: {allowed}")
+    if api.method.upper() == "POST":
+        body: dict[str, Any] = {}
+        for key, value in params.items():
+            if value is None:
+                continue
+            body[key] = value
+        return body
     cleaned: dict[str, str] = {}
     for key, value in params.items():
         if value is None or value == "":
@@ -267,12 +278,12 @@ async def call_api(
     url = base_url + api.path
     client = _client or httpx.AsyncClient(timeout=settings.upstream_timeout_seconds)
     close_client = _client is None
+    headers = {"X-API-Key": api_key, "Accept": "application/json"}
     try:
-        response = await client.get(
-            url,
-            params=query,
-            headers={"X-API-Key": api_key, "Accept": "application/json"},
-        )
+        if api.method.upper() == "POST":
+            response = await client.post(url, json=query, headers=headers)
+        else:
+            response = await client.get(url, params=query, headers=headers)
     except httpx.HTTPError as exc:
         outcome.outcome = "upstream_error"
         outcome.error_message = str(exc)

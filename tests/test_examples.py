@@ -208,8 +208,13 @@ async def test_every_catalog_example_call_runs_and_matches_schema(api):
             assert isinstance(value, int) and not isinstance(value, bool)
         elif spec.type == "string":
             assert isinstance(value, str) and value.strip()
+        elif spec.type == "array":
+            assert isinstance(value, list) and len(value) > 0
         if spec.allowed_values:
-            parts = [part.strip() for part in str(value).split(",") if part.strip()]
+            if isinstance(value, list):
+                parts = [str(part).strip() for part in value if str(part).strip()]
+            else:
+                parts = [part.strip() for part in str(value).split(",") if part.strip()]
             assert parts, f"{api.id}.{key} example value is empty"
             for part in parts:
                 assert part in spec.allowed_values, f"{api.id}.{key}={part!r} not in allowed_values"
@@ -242,9 +247,13 @@ async def test_every_catalog_example_call_runs_and_matches_schema(api):
         outcome_var.reset(out_tok)
 
     assert len(seen) == 1
+    assert seen[0].method == api.method
     assert seen[0].url.path == api.path
-    for key, value in params.items():
-        assert seen[0].url.params[key] == str(value)
+    if api.method.upper() == "POST":
+        assert json.loads(seen[0].content.decode("utf-8")) == params
+    else:
+        for key, value in params.items():
+            assert seen[0].url.params[key] == str(value)
     assert result["status_code"] == 200
     assert result.get("truncated") is not True
     assert result["body"]["status"] == "success"

@@ -216,6 +216,9 @@ Large list responses are paged at complete item boundaries rather than cut mid-J
 | api_id | Parameters | What it returns |
 | --- | --- | --- |
 | `list_tehsils` | `state`, `district`, `dataset` (`district`, `dataset` optional) | Every SOI tehsil in a state/district with IDs, MWS/layer counts, app-enabled flag, and dataset availability flags |
+| `list_basins` | `basin`, `include_sub_basins` (both optional) | India-WRIS river basins and sub-basins with canonical names, codes, tehsil/MWS counts, areas, and states (fuzzy-matched when `basin` is passed) |
+| `list_basin_tehsils` | `basin`, `sub_basin`, `state`, `district`, `dataset`, `include_datasets`, `include_mws`, `limit`, `offset` | Overlapping SOI tehsils (and optional paginated deduplicated MWSes) for a river basin and/or sub-basin with fuzzy matching |
+| `batch_lookup_by_latlon` (`POST`) | `points` (1–500), `include` (`admin`, `mws`, `basin`, `waterbodies`), `waterbody_limit` | Batch-resolve up to 500 lat/lon coordinates in one call with per-point partial results |
 | `get_dataset_coverage` | `dataset`, `state`, `district` (`state`, `district` optional) | Cheap Pan-India per-state or state per-tehsil dataset availability summary |
 | `get_state_summary` | `state`, `dataset`, `district`, `fields`, `years` | One server-side area-weighted aggregated row per tehsil across a state/district for one dataset |
 | `get_active_locations` | `state`, `district`, `tehsil`, `block` (all optional; `block` aliases `tehsil`) | CoRE Stack app / KYL-enabled locations (not a Pan-India dataset coverage list) |

@@ -502,6 +502,18 @@ def _route_hint(api_id: str | None, *, include_geometry: bool) -> str:
         return "Narrow the response by passing district=, fields=, or years= (e.g. years='latest')."
     if api_id == "list_tehsils":
         return "Narrow the response by passing district= or specific dataset= keys."
+    if api_id == "list_basins":
+        return "Narrow the response by passing basin= or include_sub_basins=false."
+    if api_id == "list_basin_tehsils":
+        return (
+            "Narrow the response by passing sub_basin=, state=, district=, or keeping "
+            "include_datasets=false and include_mws=false (or paging MWS with limit=/offset=)."
+        )
+    if api_id == "batch_lookup_by_latlon":
+        return (
+            "Narrow the response by splitting points into smaller chunks, omitting "
+            "'waterbodies' from include unless needed, or using a smaller waterbody_limit."
+        )
     if api_id == "get_active_locations":
         return "Narrow the response by passing state, district, or tehsil in params."
     if api_id == "get_mws_data":
@@ -510,6 +522,8 @@ def _route_hint(api_id: str | None, *, include_geometry: bool) -> str:
         return "Narrow the response by passing specific fields=."
     if api_id == "get_waterbodies_data_by_admin":
         return "Call get_waterbody_data with a specific uid= to inspect one waterbody in full."
+    if api_id == "get_waterbodies_by_latlon":
+        return "Narrow the response by passing a smaller limit= (default 5, max 50)."
     if api_id == "get_mws_geometries":
         if include_geometry:
             return (

@@ -127,6 +127,15 @@ def _api_key() -> str | None:
     return fallback or None
 
 
+def _effective_http_method(api: PublicAPI, params: dict[str, Any] | None) -> str:
+    method_upper = api.method.upper()
+    if method_upper == "POST":
+        return "POST"
+    if method_upper == "GET|POST" and isinstance(params, dict) and params.get("points") is not None:
+        return "POST"
+    return "GET"
+
+
 def _clean_params(api: PublicAPI, params: dict[str, Any] | None) -> dict[str, Any]:
     if not params:
         return {}
@@ -134,7 +143,15 @@ def _clean_params(api: PublicAPI, params: dict[str, Any] | None) -> dict[str, An
     if unknown:
         allowed = ", ".join(api.parameters) or "(none)"
         raise ValueError(f"Unexpected parameters {unknown}. {api.id} accepts: {allowed}")
-    if api.method.upper() == "POST":
+    http_method = _effective_http_method(api, params)
+    if http_method == "POST":
+        if api.method.upper() == "GET|POST" and (
+            params.get("latitude") is not None or params.get("longitude") is not None
+        ):
+            raise ValueError(
+                f"Do not mix top-level latitude/longitude with points on {api.id}. "
+                "Pass either latitude+longitude (single-point GET) or points=[...] (batch POST)."
+            )
         body: dict[str, Any] = {}
         for key, value in params.items():
             if value is None:
@@ -222,6 +239,7 @@ async def call_api(
     cursor: str | None = None,
 ) -> dict[str, Any]:
     api = public_api(api_id)
+    http_method = _effective_http_method(api, params)
     query = _clean_params(api, params)
     if (
         api.id == "get_tehsil_data"
@@ -280,7 +298,7 @@ async def call_api(
     close_client = _client is None
     headers = {"X-API-Key": api_key, "Accept": "application/json"}
     try:
-        if api.method.upper() == "POST":
+        if http_method == "POST":
             response = await client.post(url, json=query, headers=headers)
         else:
             response = await client.get(url, params=query, headers=headers)

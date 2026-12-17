@@ -216,14 +216,14 @@ Large list responses are paged at complete item boundaries rather than cut mid-J
 | api_id | Parameters | What it returns |
 | --- | --- | --- |
 | `list_tehsils` | `state`, `district`, `dataset` (`district`, `dataset` optional) | Every SOI tehsil in a state/district with IDs, MWS/layer counts, app-enabled flag, and dataset availability flags |
-| `list_basins` | `basin`, `include_sub_basins` (both optional) | India-WRIS river basins and sub-basins with canonical names, codes, tehsil/MWS counts, areas, and states (fuzzy-matched when `basin` is passed) |
-| `list_basin_tehsils` | `basin`, `sub_basin`, `state`, `district`, `dataset`, `include_datasets`, `include_mws`, `limit`, `offset` | Overlapping SOI tehsils (and optional paginated deduplicated MWSes) for a river basin and/or sub-basin with fuzzy matching |
-| `batch_lookup_by_latlon` (`POST`) | `points` (1–500), `include` (`admin`, `mws`, `basin`, `waterbodies`), `waterbody_limit` | Batch-resolve up to 500 lat/lon coordinates in one call with per-point partial results |
+| `list_basins` | `include_sub_basins` (optional) | Discovery catalog of all India-WRIS river basins and sub-basins with canonical names, codes, tehsil/MWS counts, areas, and states |
+| `describe_basin` | `basin`, `sub_basin`, `include_tehsils`, `state`, `district`, `dataset`, `include_datasets`, `include_mws`, `limit`, `offset` | Detailed profile, overlapping SOI tehsils, dataset flags, and optional paginated deduplicated MWSes for a river basin and/or sub-basin (fuzzy-matched) |
 | `get_dataset_coverage` | `dataset`, `state`, `district` (`state`, `district` optional) | Cheap Pan-India per-state or state per-tehsil dataset availability summary |
 | `get_state_summary` | `state`, `dataset`, `district`, `fields`, `years` | One server-side area-weighted aggregated row per tehsil across a state/district for one dataset |
 | `get_active_locations` | `state`, `district`, `tehsil`, `block` (all optional; `block` aliases `tehsil`) | CoRE Stack app / KYL-enabled locations (not a Pan-India dataset coverage list) |
-| `get_admin_details_by_latlon` | `latitude`, `longitude` | State, District, and Tehsil names for a point |
-| `get_mwsid_by_latlon` | `latitude`, `longitude` | Micro-watershed `uid`, plus State, District, and Tehsil |
+| `get_admin_details_by_latlon` (`GET` / `POST`) | `latitude`, `longitude`, or `points` (1–500) | State, District, and Tehsil names for one point (`GET`) or up to 500 points (`POST`) |
+| `get_mwsid_by_latlon` (`GET` / `POST`) | `latitude`, `longitude`, or `points` (1–500) | Micro-watershed `uid` (+ State, District, Tehsil, and in batch `POST`: `watershed_code` and river `basin`/`sub_basin`) |
+| `get_villageid_by_latlon` (`GET` / `POST`) | `latitude`, `longitude`, or `points` (1–500) | Village ID (`village_id`), `village_name`, and State/District/Tehsil for one point (`GET`) or up to 500 points (`POST`) |
 | `get_tehsil_data` | `state`, `district`, `tehsil`, `data`, `summary`, `fields`, `years`, `mws_id`, `compact`, `limit`, `offset` | Tehsil datasets, one row per micro-watershed or one rollup with `summary=tehsil` (always pass one or two names in `data=`) |
 | `get_mws_data` | `state`, `district`, `tehsil`, `mws_id`, `fields` | Fortnight evapotranspiration, runoff, and precipitation |
 | `get_mws_kyl_indicators` | `state`, `district`, `tehsil`, `mws_id`, `fields` | Know Your Landscape indicators for one micro-watershed |
@@ -232,7 +232,7 @@ Large list responses are paged at complete item boundaries rather than cut mid-J
 | `get_mws_geometries` | `state`, `district`, `tehsil`, `mws_id` | Micro-watershed properties/IDs and bounding boxes (one feature with `mws_id`; full polygons with `include_geometry=true`) |
 | `get_village_geometries` | `state`, `district`, `tehsil`, `village_id` | Village properties/IDs and bounding boxes (one feature with `village_id`; full polygons with `include_geometry=true`) |
 | `get_waterbodies_data_by_admin` | `state`, `district`, `tehsil` | Waterbodies in the tehsil, with seasonal water, zone of influence, and cropping intensity |
-| `get_waterbodies_by_latlon` | `latitude`, `longitude`, `limit` (`limit` optional, default 5, max 50) | Closest remotely sensed waterbodies to a point with geodesic distances (`distance_m`, `distance_km`) |
+| `get_waterbodies_by_latlon` (`GET` / `POST`) | `latitude`, `longitude`, or `points` (1–500), plus optional `limit` (default 5, max 50) | Closest remotely sensed waterbodies with geodesic distances (`distance_m`, `distance_km`) for one point (`GET`) or up to 500 points (`POST`) |
 | `get_waterbody_data` | `state`, `district`, `tehsil`, `uid` | One waterbody, same fields as the tehsil list |
 | `get_waterbody_geometries` | `state`, `district`, `tehsil`, `uid`, `layer` | Waterbody or Zone-of-Influence (ZOI) properties/IDs and bounding boxes (one feature with `uid`; full polygons with `include_geometry=true`) |
 

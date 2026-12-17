@@ -10,7 +10,7 @@ import pytest
 
 from app.catalog import DEFAULT_PUBLIC_APIS, reset_catalog, sync_catalog_from_openapi
 from app.config import get_settings
-from app.corestack import set_http_client
+from app.corestack import _effective_http_method, set_http_client
 from app.identity import CallOutcome, RequestIdentity, identity_var, outcome_var
 from app.mcp_app import call_public_api, describe_public_api, list_public_apis, mcp
 from app.present import _route_hint
@@ -247,13 +247,15 @@ async def test_every_catalog_example_call_runs_and_matches_schema(api):
         outcome_var.reset(out_tok)
 
     assert len(seen) == 1
-    assert seen[0].method == api.method
+    expected_method = _effective_http_method(api, params)
+    assert seen[0].method == expected_method
     assert seen[0].url.path == api.path
-    if api.method.upper() == "POST":
+    if expected_method == "POST":
         assert json.loads(seen[0].content.decode("utf-8")) == params
     else:
         for key, value in params.items():
-            assert seen[0].url.params[key] == str(value)
+            expected_val = ("true" if value else "false") if isinstance(value, bool) else str(value)
+            assert seen[0].url.params[key] == expected_val
     assert result["status_code"] == 200
     assert result.get("truncated") is not True
     assert result["body"]["status"] == "success"

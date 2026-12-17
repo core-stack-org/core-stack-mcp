@@ -25,13 +25,17 @@ mcp = MCPServer(
         "do not guess dataset names, place spellings, or units. Once you know a "
         "route's parameters, call call_public_api directly. "
         "Use list_tehsils(state, district?) to discover all Pan-India tehsil names and "
-        "dataset availability flags, or get_admin_details_by_latlon for a single coordinate. "
-        "For river basin or sub-basin queries, use list_basins and list_basin_tehsils "
-        "(fuzzy name matching and sub-basin-only lookup without naming the parent basin are supported; "
-        "keep include_mws=false on large basins unless MWS UIDs are explicitly needed). "
-        "When resolving 2 or more (latitude, longitude) points, always call batch_lookup_by_latlon "
-        "(POST, up to 500 points per call, include=['admin','mws','basin','waterbodies']) instead of "
-        "looping over get_admin_details_by_latlon, get_mwsid_by_latlon, or get_waterbodies_by_latlon. "
+        "dataset availability flags, or get_admin_details_by_latlon for coordinates. "
+        "For river basin or sub-basin queries, use list_basins (catalog of all India-WRIS basins "
+        "and sub-basins) and describe_basin (details, overlapping tehsils, dataset flags, and "
+        "optional paginated MWS IDs; supports fuzzy name matching, sub-basin-only lookup without "
+        "naming the parent basin, and include_tehsils=false for a compact profile; keep "
+        "include_mws=false on large basins unless MWS UIDs are explicitly needed). "
+        "All four per-entity coordinate routes — get_admin_details_by_latlon, get_mwsid_by_latlon, "
+        "get_villageid_by_latlon, and get_waterbodies_by_latlon — support BOTH single-point GET "
+        "(latitude + longitude) and batch POST (points=[{id?, latitude, longitude}, ...], up to "
+        "500 points per call). Always pass points=[...] when resolving 2 or more coordinates "
+        "instead of looping. "
         "get_active_locations lists only CoRE Stack app / KYL-enabled locations and is NOT "
         "a dataset coverage list. "
         "To cheaply check if a dataset exists before pulling data, use list_tehsils or "
@@ -127,12 +131,13 @@ async def call_public_api(
     api_id is a value from list_public_apis. For GET routes, params is a flat object of query
     parameters for that route, for example
     {"state": "Uttar Pradesh", "district": "Jaunpur", "tehsil": "Badlapur", "data": "croppingintensity_annual"}.
-    For POST routes (such as batch_lookup_by_latlon), params is sent as the JSON request body
-    and may contain lists and nested objects (for example points=[...] and include=[...]).
+    For dual GET|POST coordinate routes (get_admin_details_by_latlon, get_mwsid_by_latlon,
+    get_villageid_by_latlon, get_waterbodies_by_latlon), pass latitude+longitude for a single
+    point (GET) or points=[{"id": "p1", "latitude": ..., "longitude": ...}, ...] (up to 500
+    points) to automatically send a batch POST JSON body.
     Use list_tehsils or get_dataset_coverage to discover Pan-India tehsils and
-    dataset availability, list_basins and list_basin_tehsils for India-WRIS river basins and
-    sub-basins, batch_lookup_by_latlon for 2 or more coordinates (up to 500 per call),
-    get_state_summary for state/district-wide tehsil rollups,
+    dataset availability, list_basins and describe_basin for India-WRIS river basins and
+    sub-basins, get_state_summary for state/district-wide tehsil rollups,
     and get_tehsil_data with summary="tehsil" (or fields=, years=, mws_id=, limit=/offset=)
     for a single tehsil. Prefer tabular/summary routes over geometry/layer routes
     unless maps, polygons, or GIS files are explicitly needed.

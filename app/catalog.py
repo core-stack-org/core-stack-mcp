@@ -116,6 +116,45 @@ _DISTRICT_REQ = _swagger_param("district_param", example="Jaunpur")
 _TEHSIL_REQ = _swagger_param("tehsil_param", example="Badlapur")
 _LAT_REQ = _swagger_param("latitude_param", example=25.9)
 _LON_REQ = _swagger_param("longitude_param", example=82.45)
+_LAT_DUAL = ParameterSpec(
+    name="latitude",
+    type="number",
+    required=False,
+    description=(
+        "Latitude in decimal degrees for single-point GET lookup (-90 to 90). "
+        "Required together with longitude unless passing points=[...] for batch POST lookup."
+    ),
+    example=25.9,
+    lock_description=True,
+)
+_LON_DUAL = ParameterSpec(
+    name="longitude",
+    type="number",
+    required=False,
+    description=(
+        "Longitude in decimal degrees for single-point GET lookup (-180 to 180). "
+        "Required together with latitude unless passing points=[...] for batch POST lookup."
+    ),
+    example=82.45,
+    lock_description=True,
+)
+_BATCH_POINTS_SPEC = ParameterSpec(
+    name="points",
+    type="array",
+    required=False,
+    description=(
+        "List of 1 to 500 coordinate objects for batch POST lookup: "
+        "[{\"id\": \"site_1\", \"latitude\": 25.9, \"longitude\": 82.45}, ...]. "
+        "'id' is optional (echoed back in results; defaults to 0-based index). "
+        "When points is passed, the MCP server automatically sends a POST request with JSON body; "
+        "do not combine with top-level latitude/longitude. Split larger lists into chunks of at most 500."
+    ),
+    example=[
+        {"id": "site_1", "latitude": 25.9, "longitude": 82.45},
+        {"id": "site_2", "latitude": 25.91, "longitude": 82.46},
+    ],
+    lock_description=True,
+)
 _MWS_ID_REQ = _swagger_param("mws_id_param", example="12_234647")
 
 _TEHSIL_DATA_ALLOWED_VALUES: dict[str, str] = {
@@ -240,23 +279,12 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
     PublicAPI(
         "list_basins",
         "/api/v2/list_basins/",
-        "List all India-WRIS river basins and their sub-basins with canonical names, codes "
-        "(basin_code, sub_basin_code), overlapping tehsil counts, deduplicated micro-watershed "
-        "counts, total areas, and states spanned. Pass optional basin= (name, alias, or code — "
-        "minor typos are fuzzy-matched) to inspect one basin.",
-        ("basin", "include_sub_basins"),
+        "Pure discovery catalog listing all India-WRIS river basins and (by default) their "
+        "sub-basins with canonical names, codes (basin_code, sub_basin_code), overlapping tehsil "
+        "counts, deduplicated micro-watershed counts, total areas, and states spanned. "
+        "Use describe_basin to inspect a specific basin or sub-basin in detail.",
+        ("include_sub_basins",),
         parameter_specs=(
-            ParameterSpec(
-                name="basin",
-                type="string",
-                required=False,
-                description=(
-                    "Optional river basin name, alias, or India-WRIS code (e.g. 'Godavari', "
-                    "'Ganga', '2A', '03'). Minor misspellings and aliases (e.g. 'Ganges', "
-                    "'Kaveri', 'Godavri') are fuzzy-matched; ambiguous names return ranked suggestions."
-                ),
-                example="Godavari",
-            ),
             ParameterSpec(
                 name="include_sub_basins",
                 type="boolean",
@@ -267,12 +295,12 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         ),
         example_call={
             "api_id": "list_basins",
-            "params": {"basin": "Godavari"},
+            "params": {"include_sub_basins": False},
         },
         response_summary=(
-            "v2 envelope {status, error_message, request, data} with data.basins "
-            "(canonical India-WRIS basin_code, basin_name, sub_basins list, tehsil_count, "
-            "unique_mws_count, total_area_ha, states) and optional data.match_info."
+            "v2 envelope {status, error_message, request, data} with data.basin_count, "
+            "data.sub_basin_count, and data.basins (canonical India-WRIS basin_code, basin_name, "
+            "optional sub_basins list, tehsil_count, unique_mws_count, total_area_ha, states)."
         ),
         response_fields={
             "basin_code": "code (India-WRIS river basin code, e.g. '2A', '03')",
@@ -284,23 +312,25 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "unique_mws_count": "count (deduplicated micro-watershed count)",
             "total_area_ha": "ha (deduplicated micro-watershed area sum)",
             "states": "list (states spanned by the basin or sub-basin)",
-            "match_info": "object (exact/code/alias/fuzzy resolution details when basin= is passed)",
         },
         notes=(
-            "Call with no parameters to list all India-WRIS basins and sub-basins before calling list_basin_tehsils.",
-            "Always check data.match_info when fuzzy-matching user-supplied river names.",
+            "Call with no parameters (or include_sub_basins=false) to discover all India-WRIS river basins and sub-basins.",
+            "To inspect one basin or sub-basin (including overlapping SOI tehsils, dataset flags, and optional MWS IDs), call describe_basin.",
         ),
     ),
     PublicAPI(
-        "list_basin_tehsils",
-        "/api/v2/list_basin_tehsils/",
-        "List every SOI tehsil overlapping an India-WRIS river basin and/or sub-basin, with exact "
-        "state/district/tehsil names for dataset routes, per-tehsil in-basin MWS counts and share %, "
-        "optional dataset availability flags, and optional paginated deduplicated micro-watershed IDs "
-        "(include_mws=true). Supports fuzzy name matching and sub-basin-only lookup without naming the parent basin.",
+        "describe_basin",
+        "/api/v2/describe_basin/",
+        "Describe an India-WRIS river basin and/or sub-basin with its canonical metadata, "
+        "sub-basins, states spanned, deduplicated micro-watershed count & area, overlapping SOI "
+        "tehsils (exact state/district/tehsil names for dataset routes, in-basin MWS counts and "
+        "share %), optional dataset availability flags, and optional paginated deduplicated "
+        "micro-watershed IDs (include_mws=true). Supports fuzzy name matching, sub-basin-only "
+        "lookup without naming the parent basin, and include_tehsils=false for a compact profile.",
         (
             "basin",
             "sub_basin",
+            "include_tehsils",
             "state",
             "district",
             "dataset",
@@ -330,6 +360,17 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
                     "Ambiguous names like 'Yamuna' return 404 with ranked candidate suggestions."
                 ),
                 example="Indravati",
+            ),
+            ParameterSpec(
+                name="include_tehsils",
+                type="boolean",
+                required=False,
+                description=(
+                    "Set false to return only the compact basin/sub-basin summary profile "
+                    "(states, sub_basins, tehsil_count, unique_mws_count, total_area_ha) without "
+                    "the full tehsils list (default: true)."
+                ),
+                example=True,
             ),
             ParameterSpec(
                 name="state",
@@ -393,14 +434,13 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             ),
         ),
         example_call={
-            "api_id": "list_basin_tehsils",
+            "api_id": "describe_basin",
             "params": {"sub_basin": "Indravati"},
         },
         response_summary=(
             "v2 envelope {status, error_message, request, data} with matched basin/sub-basin metadata, "
-            "data.match_info, data.states, data.unique_mws_count, data.total_area_ha, data.tehsils "
-            "(each with mws_count_in_basin, total_tehsil_mws_count, mws_share_pct, area_in_basin_ha), "
-            "and optional paginated data.mws + data.mws_pagination."
+            "data.match_info, data.states, data.sub_basins, data.unique_mws_count, data.total_area_ha, "
+            "data.tehsils (when include_tehsils=true), and optional paginated data.mws + data.mws_pagination."
         ),
         response_fields={
             "basin_code": "code (matched India-WRIS basin code)",
@@ -420,96 +460,10 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         },
         notes=(
             "At least one of basin or sub_basin is required; sub_basin alone resolves its parent basin automatically.",
+            "Pass include_tehsils=false when you only need a basin's high-level stats and sub-basins list.",
             "Keep include_mws=false on large basins (like Ganga) unless MWS UIDs are explicitly needed; filter by state= or sub_basin= when requesting MWS lists.",
             "For partially overlapping tehsils (mws_share_pct < 100), pass the in-basin mws_id values to get_tehsil_data when you need strictly in-basin watershed rows.",
         ),
-    ),
-    PublicAPI(
-        "batch_lookup_by_latlon",
-        "/api/v2/batch_lookup_by_latlon/",
-        "Batch-resolve up to 500 (latitude, longitude) coordinates in one POST request to get "
-        "SOI admin details (State, District, Tehsil), micro-watershed ID (mws_id), India-WRIS "
-        "river basin/sub-basin, and/or nearest surface waterbodies with geodesic distances. "
-        "Always use this instead of looping get_admin_details_by_latlon, get_mwsid_by_latlon, "
-        "or get_waterbodies_by_latlon when resolving 2 or more coordinates.",
-        ("points", "include", "waterbody_limit"),
-        parameter_specs=(
-            ParameterSpec(
-                name="points",
-                type="array",
-                required=True,
-                description=(
-                    "Non-empty list of 1 to 500 coordinate objects: "
-                    "[{\"id\": \"site_1\", \"latitude\": 25.9, \"longitude\": 82.45}, ...]. "
-                    "'id' is optional (echoed back in results; defaults to 0-based index). "
-                    "Split larger lists into chunks of at most 500."
-                ),
-                example=[
-                    {"id": "site_1", "latitude": 25.9, "longitude": 82.45},
-                    {"id": "site_2", "latitude": 25.91, "longitude": 82.46},
-                ],
-            ),
-            ParameterSpec(
-                name="include",
-                type="array",
-                required=False,
-                description=(
-                    "Optional list of sections to resolve per point (default: [\"admin\", \"mws\"]). "
-                    "Only include \"waterbodies\" when nearest waterbody distances are needed."
-                ),
-                example=["admin", "mws", "basin"],
-                allowed_values={
-                    "admin": "SOI State, District, and Tehsil names",
-                    "mws": "Containing micro-watershed UID (mws_id) and watershed_code",
-                    "basin": "India-WRIS river basin and sub-basin code & name",
-                    "waterbodies": "Closest surface waterbodies sorted by WGS84 geodesic distance",
-                },
-            ),
-            ParameterSpec(
-                name="waterbody_limit",
-                type="integer",
-                required=False,
-                description=(
-                    "Closest waterbodies to return per point when \"waterbodies\" is included "
-                    "(default: 5, min: 1, max: 50)."
-                ),
-                example=5,
-            ),
-        ),
-        example_call={
-            "api_id": "batch_lookup_by_latlon",
-            "params": {
-                "points": [
-                    {"id": "site_1", "latitude": 25.9, "longitude": 82.45},
-                    {"id": "site_2", "latitude": 25.91, "longitude": 82.46},
-                ],
-                "include": ["admin", "mws", "basin"],
-            },
-        },
-        response_summary=(
-            "v2 envelope {status, error_message, request, data} with data.total_points, "
-            "data.resolved_count, data.error_count, data.tehsils_touched, data.results "
-            "(ordered per-point objects with status ok/partial/error and requested sections), "
-            "and optional data.waterbody_units."
-        ),
-        response_fields={
-            "total_points": "count (number of input coordinates submitted)",
-            "resolved_count": "count (points resolved with status ok or partial)",
-            "error_count": "count (points that failed validation or fell outside SOI boundaries)",
-            "tehsils_touched": "count (distinct tehsils loaded across the batch)",
-            "results": "list (ordered per-point results echoing id, latitude, longitude, status, admin, mws_id, basin, waterbodies)",
-            "status": "status (ok, partial, or error for an individual point)",
-            "admin": "object (State, District, Tehsil names ready for other dataset routes)",
-            "mws_id": "id (micro-watershed UID containing the point)",
-            "basin": "object (basin_code, basin_name, sub_basin_code, sub_basin_name)",
-            "waterbodies": "list (nearest surface waterbodies with distance_m, distance_km, area, UID, MWS_UID)",
-        },
-        notes=(
-            "Uses POST with a JSON body — pass points, include, and waterbody_limit inside call_public_api params.",
-            "Maximum 500 points per call; chunk larger coordinate sets into batches of 500.",
-            "Partial results are preserved: one invalid or out-of-India point returns status='error' for that entry without failing valid points.",
-        ),
-        method="POST",
     ),
     PublicAPI(
         "get_dataset_coverage",
@@ -671,39 +625,93 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
     PublicAPI(
         "get_admin_details_by_latlon",
         "/api/v2/get_admin_details_by_latlon/",
-        "Resolve latitude and longitude to the State, District, and Tehsil names "
-        "CoRE Stack uses on the other dataset APIs.",
-        ("latitude", "longitude"),
-        parameter_specs=(_LAT_REQ, _LON_REQ),
+        "Resolve one (GET: latitude + longitude) or up to 500 (POST: points=[...]) coordinates to "
+        "canonical SOI State, District, and Tehsil names used on all other CoRE Stack dataset APIs. "
+        "Pass points=[{id?, latitude, longitude}, ...] for 2 or more coordinates instead of looping.",
+        ("latitude", "longitude", "points"),
+        parameter_specs=(_LAT_DUAL, _LON_DUAL, _BATCH_POINTS_SPEC),
         example_call={
             "api_id": "get_admin_details_by_latlon",
             "params": {"latitude": 25.9, "longitude": 82.45},
         },
         response_summary=(
-            "v2 envelope {status, error_message, data} with data.admin_details "
-            "(State, District, Tehsil) and data.admin_field_hints."
+            "v2 envelope {status, error_message, request, data}: single GET returns data.admin_details "
+            "(State, District, Tehsil); batch POST (points=[...]) returns data.total_points, "
+            "data.resolved_count, data.error_count, data.tehsils_touched, and ordered data.results "
+            "with per-point status and admin_details."
         ),
-        response_fields=dict(ADMIN_DETAIL_FIELD_HINTS),
+        response_fields={
+            **dict(ADMIN_DETAIL_FIELD_HINTS),
+            "results": "list (batch POST only: ordered per-point objects with id, latitude, longitude, status, admin_details)",
+        },
         notes=(
-            "Check dataset availability for the returned tehsil using list_tehsils or get_dataset_coverage before querying datasets.",
+            "Supports both single-point GET (latitude + longitude) and batch POST (points=[...], up to 500 points).",
+            "Check dataset availability for returned tehsils using list_tehsils or get_dataset_coverage before querying datasets.",
         ),
+        method="GET|POST",
     ),
     PublicAPI(
         "get_mwsid_by_latlon",
         "/api/v2/get_mwsid_by_latlon/",
-        "Resolve latitude and longitude to the micro-watershed uid, plus State, "
-        "District, and Tehsil. Pass uid as mws_id to the time series, KYL, report, and geometry APIs.",
-        ("latitude", "longitude"),
-        parameter_specs=(_LAT_REQ, _LON_REQ),
+        "Resolve one (GET: latitude + longitude) or up to 500 (POST: points=[...]) coordinates to "
+        "their containing micro-watershed UID (mws_id), SOI State/District/Tehsil, and (in batch "
+        "POST) watershed_code and India-WRIS river basin/sub-basin. Pass points=[...] for 2 or more "
+        "coordinates instead of looping.",
+        ("latitude", "longitude", "points"),
+        parameter_specs=(_LAT_DUAL, _LON_DUAL, _BATCH_POINTS_SPEC),
         example_call={
             "api_id": "get_mwsid_by_latlon",
             "params": {"latitude": 25.9, "longitude": 82.45},
         },
         response_summary=(
-            "v2 envelope {status, error_message, data} with data.mws_details "
-            "(uid, State, District, Tehsil) and data.mws_field_hints."
+            "v2 envelope {status, error_message, request, data}: single GET returns data.mws_details "
+            "(uid, State, District, Tehsil); batch POST (points=[...]) returns data.total_points, "
+            "data.resolved_count, data.error_count, and ordered data.results with per-point "
+            "admin_details, mws_id, watershed_code, and basin."
         ),
-        response_fields=dict(MWS_BY_LATLON_FIELD_HINTS),
+        response_fields={
+            **dict(MWS_BY_LATLON_FIELD_HINTS),
+            "watershed_code": "code (batch POST: India-WRIS watershed code, when available)",
+            "basin": "object (batch POST: basin_code, basin_name, sub_basin_code, sub_basin_name)",
+            "results": "list (batch POST only: ordered per-point objects with status, admin_details, mws_id, basin)",
+        },
+        notes=(
+            "Supports both single-point GET (latitude + longitude) and batch POST (points=[...], up to 500 points).",
+            "Pass returned uid / mws_id to get_mws_data, get_mws_kyl_indicators, get_mws_report, get_mws_geometries, or get_tehsil_data(mws_id=...).",
+        ),
+        method="GET|POST",
+    ),
+    PublicAPI(
+        "get_villageid_by_latlon",
+        "/api/v2/get_villageid_by_latlon/",
+        "Resolve one (GET: latitude + longitude) or up to 500 (POST: points=[...]) coordinates to "
+        "their containing village ID (village_id), village name (village_name), and SOI "
+        "State/District/Tehsil. Pass points=[...] for 2 or more coordinates instead of looping.",
+        ("latitude", "longitude", "points"),
+        parameter_specs=(_LAT_DUAL, _LON_DUAL, _BATCH_POINTS_SPEC),
+        example_call={
+            "api_id": "get_villageid_by_latlon",
+            "params": {"latitude": 25.9, "longitude": 82.45},
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data}: single GET returns data.village_details "
+            "(State, District, Tehsil, village_id, village_name); batch POST (points=[...]) returns "
+            "data.total_points, data.resolved_count, data.error_count, and ordered data.results with "
+            "per-point admin_details, village_id, and village_name."
+        ),
+        response_fields={
+            "State": "name (canonical SOI state name)",
+            "District": "name (SOI district name)",
+            "Tehsil": "name (SOI tehsil/block name)",
+            "village_id": "id (village identifier to pass as village_id on get_village_geometries)",
+            "village_name": "name (village name)",
+            "results": "list (batch POST only: ordered per-point objects with status, admin_details, village_id, village_name)",
+        },
+        notes=(
+            "Supports both single-point GET (latitude + longitude) and batch POST (points=[...], up to 500 points).",
+            "Pass returned village_id to get_village_geometries when a single village polygon is needed.",
+        ),
+        method="GET|POST",
     ),
     PublicAPI(
         "get_tehsil_data",
@@ -1117,22 +1125,23 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
         "get_waterbodies_by_latlon",
         "/api/v2/get_waterbodies_by_latlon/",
         "Closest remotely sensed surface waterbodies (default 5, max 50) and their geodesic "
-        "distances (in meters and km) for a latitude and longitude. Resolves the containing "
-        "tehsil automatically; pass returned UID values to get_waterbodies_data_by_admin or "
-        "get_waterbody_geometries for full ZOI metrics or polygons.",
-        ("latitude", "longitude", "limit"),
+        "distances (in meters and km) for one coordinate (GET: latitude + longitude) or up to 500 "
+        "coordinates in one batch (POST: points=[...]). Resolves containing tehsils automatically; "
+        "pass points=[...] for 2 or more coordinates instead of looping.",
+        ("latitude", "longitude", "limit", "points"),
         parameter_specs=(
-            _LAT_REQ,
-            _LON_REQ,
+            _LAT_DUAL,
+            _LON_DUAL,
             ParameterSpec(
                 name="limit",
                 type="integer",
                 required=False,
                 description=(
-                    "Optional number of closest waterbodies to return (default: 5, min: 1, max: 50)."
+                    "Optional number of closest waterbodies to return per point (default: 5, min: 1, max: 50)."
                 ),
                 example=5,
             ),
+            _BATCH_POINTS_SPEC,
         ),
         example_call={
             "api_id": "get_waterbodies_by_latlon",
@@ -1143,10 +1152,11 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             },
         },
         response_summary=(
-            "v2 envelope {status, error_message, request, data} with data.location "
-            "(State, District, Tehsil), data.query_point (latitude, longitude), "
-            "data.waterbodies (ordered nearest-first with geodesic distance_m and distance_km; "
-            "0 if inside a waterbody), and data.waterbody_units."
+            "v2 envelope {status, error_message, request, data}: single GET returns data.location, "
+            "data.query_point, data.waterbodies (ordered nearest-first with geodesic distance_m and "
+            "distance_km; 0 if inside), and data.waterbody_units; batch POST (points=[...]) returns "
+            "data.total_points, data.resolved_count, data.error_count, ordered data.results, and "
+            "data.waterbody_units."
         ),
         response_fields={
             "UID": (
@@ -1165,11 +1175,14 @@ DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
             "distance_km": "km (geodesic distance in kilometers; 0 if inside)",
             "latitude": "degrees (waterbody centroid latitude, WGS84)",
             "longitude": "degrees (waterbody centroid longitude, WGS84)",
+            "results": "list (batch POST only: ordered per-point objects with status, location, waterbodies)",
         },
         notes=(
+            "Supports both single-point GET (latitude + longitude) and batch POST (points=[...], up to 500 points).",
             "Distances are WGS84 geodesic distances from the query point to the nearest edge of each waterbody polygon (0 if the point lies inside a waterbody).",
             "Pass returned UID(s) to get_waterbodies_data_by_admin or get_waterbody_geometries when full ZOI/cropping metrics or polygons are needed.",
         ),
+        method="GET|POST",
     ),
     PublicAPI(
         "get_waterbody_data",
@@ -1374,11 +1387,25 @@ def _query_param_specs_for_path_item(
 ) -> tuple[ParameterSpec, ...]:
     if not isinstance(path_item, dict):
         return ()
-    if method.upper() == "POST":
+    method_upper = method.upper()
+    if method_upper == "POST":
         post_op = path_item.get("post")
         if isinstance(post_op, dict):
             return _body_param_specs_for_post_op(spec, post_op)
         return ()
+    if method_upper == "GET|POST":
+        get_specs = _query_param_specs_for_path_item(spec, path_item, method="GET")
+        post_specs = _query_param_specs_for_path_item(spec, path_item, method="POST")
+        merged: list[ParameterSpec] = []
+        seen_names: set[str] = set()
+        for item in (*get_specs, *post_specs):
+            if item.name in seen_names:
+                continue
+            seen_names.add(item.name)
+            # In dual GET|POST mode, GET params (latitude/longitude) and POST params (points)
+            # are mutually exclusive so neither is unconditionally required.
+            merged.append(replace(item, required=False))
+        return tuple(merged)
     raw_params: list[Any] = []
     if isinstance(path_item.get("parameters"), list):
         raw_params.extend(path_item["parameters"])

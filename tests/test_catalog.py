@@ -120,9 +120,11 @@ async def test_describe_tehsil_data_and_kyl_include_allowed_values_units_and_leg
 
     latlon = await describe_public_api("get_admin_details_by_latlon")
     latlon_params = {p["name"]: p for p in latlon["parameters"]}
+    assert latlon["method"] == "GET|POST"
     assert latlon_params["latitude"]["type"] == "number"
-    assert latlon_params["latitude"]["required"] is True
+    assert latlon_params["latitude"]["required"] is False
     assert latlon_params["longitude"]["type"] == "number"
+    assert latlon_params["points"]["type"] == "array"
 
 
 @pytest.mark.asyncio
@@ -133,24 +135,29 @@ async def test_catalog_count_waterbody_geometries_and_updated_fields():
     assert {
         "list_tehsils",
         "list_basins",
-        "list_basin_tehsils",
-        "batch_lookup_by_latlon",
+        "describe_basin",
+        "get_villageid_by_latlon",
         "get_dataset_coverage",
         "get_state_summary",
         "get_waterbodies_by_latlon",
         "get_waterbody_geometries",
     } <= api_ids
+    assert "list_basin_tehsils" not in api_ids
+    assert "batch_lookup_by_latlon" not in api_ids
 
     wb_latlon = await describe_public_api("get_waterbodies_by_latlon")
     assert wb_latlon["path"] == "/api/v2/get_waterbodies_by_latlon/"
+    assert wb_latlon["method"] == "GET|POST"
     wb_latlon_params = {p["name"]: p for p in wb_latlon["parameters"]}
-    assert list(wb_latlon_params) == ["latitude", "longitude", "limit"]
+    assert list(wb_latlon_params) == ["latitude", "longitude", "limit", "points"]
     assert wb_latlon_params["latitude"]["type"] == "number"
-    assert wb_latlon_params["latitude"]["required"] is True
+    assert wb_latlon_params["latitude"]["required"] is False
     assert wb_latlon_params["longitude"]["type"] == "number"
-    assert wb_latlon_params["longitude"]["required"] is True
+    assert wb_latlon_params["longitude"]["required"] is False
     assert wb_latlon_params["limit"]["type"] == "integer"
     assert wb_latlon_params["limit"]["required"] is False
+    assert wb_latlon_params["points"]["type"] == "array"
+    assert wb_latlon_params["points"]["required"] is False
     assert wb_latlon["response"]["fields"]["area"].startswith("ha ")
     assert wb_latlon["response"]["fields"]["distance_m"].startswith("m ")
     assert wb_latlon["response"]["fields"]["distance_km"].startswith("km ")
@@ -632,110 +639,141 @@ def test_generate_catalog_docs_parses_backend_files(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_basin_and_batch_routes_describe_and_post_dispatch():
+async def test_basin_village_and_dual_get_post_dispatch():
     listed = {item["id"]: item for item in await list_public_apis()}
     assert listed["list_basins"]["method"] == "GET"
-    assert listed["list_basin_tehsils"]["method"] == "GET"
-    assert listed["batch_lookup_by_latlon"]["method"] == "POST"
+    assert listed["describe_basin"]["method"] == "GET"
+    for route_id in (
+        "get_admin_details_by_latlon",
+        "get_mwsid_by_latlon",
+        "get_villageid_by_latlon",
+        "get_waterbodies_by_latlon",
+    ):
+        assert listed[route_id]["method"] == "GET|POST"
 
     basins_desc = await describe_public_api("list_basins")
     assert basins_desc["path"] == "/api/v2/list_basins/"
     assert basins_desc["method"] == "GET"
-    assert [p["name"] for p in basins_desc["parameters"]] == ["basin", "include_sub_basins"]
+    assert [p["name"] for p in basins_desc["parameters"]] == ["include_sub_basins"]
 
-    basin_tehsils_desc = await describe_public_api("list_basin_tehsils")
-    assert basin_tehsils_desc["path"] == "/api/v2/list_basin_tehsils/"
-    assert basin_tehsils_desc["method"] == "GET"
-    assert "sub_basin" in [p["name"] for p in basin_tehsils_desc["parameters"]]
-    assert "include_mws" in [p["name"] for p in basin_tehsils_desc["parameters"]]
+    describe_desc = await describe_public_api("describe_basin")
+    assert describe_desc["path"] == "/api/v2/describe_basin/"
+    assert describe_desc["method"] == "GET"
+    desc_param_names = [p["name"] for p in describe_desc["parameters"]]
+    assert "sub_basin" in desc_param_names
+    assert "include_tehsils" in desc_param_names
+    assert "include_mws" in desc_param_names
 
-    batch_desc = await describe_public_api("batch_lookup_by_latlon")
-    assert batch_desc["path"] == "/api/v2/batch_lookup_by_latlon/"
-    assert batch_desc["method"] == "POST"
-    batch_params = {p["name"]: p for p in batch_desc["parameters"]}
-    assert list(batch_params) == ["points", "include", "waterbody_limit"]
-    assert batch_params["points"]["required"] is True
-    assert batch_params["points"]["type"] == "array"
-    assert set(batch_params["include"]["allowed_values"]) == {
-        "admin",
-        "mws",
-        "basin",
-        "waterbodies",
-    }
+    village_desc = await describe_public_api("get_villageid_by_latlon")
+    assert village_desc["path"] == "/api/v2/get_villageid_by_latlon/"
+    assert village_desc["method"] == "GET|POST"
+    assert [p["name"] for p in village_desc["parameters"]] == ["latitude", "longitude", "points"]
 
-    # GET route still rejects nested list/dict values
+    # GET route rejects nested list/dict values
     with pytest.raises(ValueError, match="must be a string or number"):
-        _clean_params(public_api("list_basins"), {"basin": ["Godavari"]})
+        _clean_params(public_api("describe_basin"), {"basin": ["Godavari"]})
 
-    # POST route rejects unknown top-level keys
+    # Dual route rejects unknown keys and mixing latitude/longitude with points
     with pytest.raises(ValueError, match="Unexpected parameters"):
-        _clean_params(public_api("batch_lookup_by_latlon"), {"points": [], "bogus": 1})
+        _clean_params(public_api("get_mwsid_by_latlon"), {"points": [], "bogus": 1})
+    with pytest.raises(ValueError, match="Do not mix"):
+        _clean_params(
+            public_api("get_mwsid_by_latlon"),
+            {"latitude": 25.2, "longitude": 75.0, "points": [{"latitude": 25.2, "longitude": 75.0}]},
+        )
 
-    # POST route sends JSON body (not query params) and caches identical payloads
+    # Dual route auto-dispatches GET for lat/lon and POST JSON body for points=[...]
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        body = json.loads(request.content.decode("utf-8"))
+        if request.method == "POST":
+            body = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "error_message": None,
+                    "data": {
+                        "total_points": len(body["points"]),
+                        "resolved_count": len(body["points"]),
+                        "error_count": 0,
+                        "tehsils_touched": 1,
+                        "results": [
+                            {
+                                "id": p.get("id", str(i)),
+                                "latitude": p["latitude"],
+                                "longitude": p["longitude"],
+                                "status": "ok",
+                                "village_id": "97412",
+                                "village_name": "Kachhola",
+                            }
+                            for i, p in enumerate(body["points"])
+                        ],
+                    },
+                },
+            )
         return httpx.Response(
             200,
             json={
                 "status": "success",
                 "error_message": None,
                 "data": {
-                    "total_points": len(body["points"]),
-                    "resolved_count": len(body["points"]),
-                    "error_count": 0,
-                    "tehsils_touched": 1,
-                    "results": [
-                        {
-                            "id": p.get("id", str(i)),
-                            "latitude": p["latitude"],
-                            "longitude": p["longitude"],
-                            "status": "ok",
-                            "admin": {"State": "Rajasthan", "District": "Bhilwara", "Tehsil": "Mandalgarh"},
-                            "mws_id": "12_100174",
-                        }
-                        for i, p in enumerate(body["points"])
-                    ],
+                    "village_details": {
+                        "State": "Rajasthan",
+                        "District": "Bhilwara",
+                        "Tehsil": "Mandalgarh",
+                        "village_id": "97412",
+                        "village_name": "Kachhola",
+                    }
                 },
             },
         )
 
-    payload = {
+    batch_payload = {
         "points": [
             {"id": "p1", "latitude": 25.202316, "longitude": 75.086864},
             {"id": "p2", "latitude": 25.2105, "longitude": 75.0912},
         ],
-        "include": ["admin", "mws"],
     }
     id_tok, out_tok = _set_test_identity()
     try:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             set_http_client(client)
-            r1 = await call_api("batch_lookup_by_latlon", payload)
-            r2 = await call_api("batch_lookup_by_latlon", payload)
+            r_get = await call_api("get_villageid_by_latlon", {"latitude": 25.2, "longitude": 75.08})
+            r_post1 = await call_api("get_villageid_by_latlon", batch_payload)
+            r_post2 = await call_api("get_villageid_by_latlon", batch_payload)
     finally:
         set_http_client(None)
         identity_var.reset(id_tok)
         outcome_var.reset(out_tok)
 
-    assert len(seen) == 1  # second call served from upstream cache
-    assert seen[0].method == "POST"
-    assert seen[0].url.path == "/api/v2/batch_lookup_by_latlon/"
-    assert dict(seen[0].url.params) == {}
-    assert json.loads(seen[0].content.decode("utf-8")) == payload
-    assert r1["status_code"] == 200
-    assert r1["body"]["data"]["total_points"] == 2
-    assert r2["body"] == r1["body"]
+    assert len(seen) == 2  # 1 GET + 1 POST (second POST served from upstream cache)
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/api/v2/get_villageid_by_latlon/"
+    assert dict(seen[0].url.params) == {"latitude": "25.2", "longitude": "75.08"}
+    assert seen[1].method == "POST"
+    assert seen[1].url.path == "/api/v2/get_villageid_by_latlon/"
+    assert dict(seen[1].url.params) == {}
+    assert json.loads(seen[1].content.decode("utf-8")) == batch_payload
+    assert r_get["body"]["data"]["village_details"]["village_id"] == "97412"
+    assert r_post1["body"]["data"]["total_points"] == 2
+    assert r_post2["body"] == r_post1["body"]
 
 
-def test_openapi_sync_supports_post_body_schema():
+def test_openapi_sync_supports_dual_get_post_schema():
     swagger2_spec = {
         "swagger": "2.0",
         "basePath": "/api",
         "paths": {
-            "/v2/batch_lookup_by_latlon/": {
+            "/v2/get_waterbodies_by_latlon/": {
+                "get": {
+                    "parameters": [
+                        {"name": "latitude", "in": "query", "required": True, "type": "number"},
+                        {"name": "longitude", "in": "query", "required": True, "type": "number"},
+                        {"name": "limit", "in": "query", "required": False, "type": "integer"},
+                    ]
+                },
                 "post": {
                     "parameters": [
                         {
@@ -747,24 +785,21 @@ def test_openapi_sync_supports_post_body_schema():
                                 "required": ["points"],
                                 "properties": {
                                     "points": {"type": "array", "description": "Coords"},
-                                    "include": {
-                                        "type": "array",
-                                        "items": {"type": "string", "enum": ["admin", "mws", "basin", "waterbodies"]},
-                                    },
-                                    "waterbody_limit": {"type": "integer"},
+                                    "limit": {"type": "integer"},
                                 },
                             },
                         }
                     ]
-                }
+                },
             }
         },
     }
     extracted = extract_openapi_parameters(swagger2_spec)
-    assert extracted["batch_lookup_by_latlon"] == ("points", "include", "waterbody_limit")
+    assert extracted["get_waterbodies_by_latlon"] == ("latitude", "longitude", "limit", "points")
     sync_catalog_from_openapi(swagger2_spec)
-    assert public_api("batch_lookup_by_latlon").parameters == (
+    assert public_api("get_waterbodies_by_latlon").parameters == (
+        "latitude",
+        "longitude",
+        "limit",
         "points",
-        "include",
-        "waterbody_limit",
     )

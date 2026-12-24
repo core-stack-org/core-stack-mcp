@@ -215,6 +215,7 @@ Large list responses are paged at complete item boundaries rather than cut mid-J
 
 | api_id | Parameters | What it returns |
 | --- | --- | --- |
+| `geocode` (`GET` / `POST`) | `state`, `district`, `block_or_tehsil`, `panchayat`, `village`, `query`, `limit`, or `locations` (1–500) | Resolve Indian place names to canonical SOI (~2020) State/District/Tehsil IDs, Census 2011 + LGD (`01Apr2026`) village & Gram Panchayat codes, guaranteed-interior `(latitude, longitude)`, and `is_active` |
 | `list_tehsils` | `state`, `district`, `dataset` (`district`, `dataset` optional) | Every SOI tehsil in a state/district with IDs, MWS/layer counts, app-enabled flag, and dataset availability flags |
 | `list_basins` | `include_sub_basins` (optional) | Discovery catalog of all India-WRIS river basins and sub-basins with canonical names, codes, tehsil/MWS counts, areas, and states |
 | `describe_basin` | `basin`, `sub_basin`, `include_tehsils`, `state`, `district`, `dataset`, `include_datasets`, `include_mws`, `limit`, `offset` | Detailed profile, overlapping SOI tehsils, dataset flags, and optional paginated deduplicated MWSes for a river basin and/or sub-basin (fuzzy-matched) |

@@ -131,7 +131,11 @@ def _effective_http_method(api: PublicAPI, params: dict[str, Any] | None) -> str
     method_upper = api.method.upper()
     if method_upper == "POST":
         return "POST"
-    if method_upper == "GET|POST" and isinstance(params, dict) and params.get("points") is not None:
+    if (
+        method_upper == "GET|POST"
+        and isinstance(params, dict)
+        and (params.get("points") is not None or params.get("locations") is not None)
+    ):
         return "POST"
     return "GET"
 
@@ -145,12 +149,20 @@ def _clean_params(api: PublicAPI, params: dict[str, Any] | None) -> dict[str, An
         raise ValueError(f"Unexpected parameters {unknown}. {api.id} accepts: {allowed}")
     http_method = _effective_http_method(api, params)
     if http_method == "POST":
-        if api.method.upper() == "GET|POST" and (
+        if api.method.upper() == "GET|POST" and params.get("points") is not None and (
             params.get("latitude") is not None or params.get("longitude") is not None
         ):
             raise ValueError(
                 f"Do not mix top-level latitude/longitude with points on {api.id}. "
                 "Pass either latitude+longitude (single-point GET) or points=[...] (batch POST)."
+            )
+        if api.method.upper() == "GET|POST" and params.get("locations") is not None and any(
+            params.get(k) is not None
+            for k in ("state", "district", "block_or_tehsil", "panchayat", "village", "query")
+        ):
+            raise ValueError(
+                f"Do not mix top-level location fields with locations on {api.id}. "
+                "Pass either single-location fields (GET) or locations=[...] (batch POST)."
             )
         body: dict[str, Any] = {}
         for key, value in params.items():

@@ -509,6 +509,11 @@ def _route_hint(api_id: str | None, *, include_geometry: bool) -> str:
             "Narrow the response by passing sub_basin=, state=, district=, include_tehsils=false, "
             "or keeping include_datasets=false and include_mws=false (or paging MWS with limit=/offset=)."
         )
+    if api_id == "geocode":
+        return (
+            "Narrow the response by passing a smaller limit= (default 5) "
+            "or splitting locations into smaller batch chunks (max 500 per request)."
+        )
     if api_id in {
         "get_admin_details_by_latlon",
         "get_mwsid_by_latlon",

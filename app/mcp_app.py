@@ -24,6 +24,16 @@ mcp = MCPServer(
         "get_tehsil_data), response field units, code legends, or an example call — "
         "do not guess dataset names, place spellings, or units. Once you know a "
         "route's parameters, call call_public_api directly. "
+        "When the user names a village, Gram Panchayat, block/tehsil, or district, call "
+        "geocode(state?, district?, block_or_tehsil?, panchayat?, village?) first — parsing "
+        "their input into as many of those 5 fields as possible (or pass locations=[...] for "
+        "up to 500 locations in one batch POST). geocode maps place names to CoRE Stack's "
+        "canonical SOI (~2020) State/District/Tehsil names and IDs, Census 2011 and LGD "
+        "(01Apr2026) village/Gram Panchayat codes, and a guaranteed-interior representative_point "
+        "(latitude, longitude) you can pass directly to get_mwsid_by_latlon or "
+        "get_waterbodies_by_latlon. If a user mentions a post-2020 district and geocode flags "
+        "district_unresolved, map it to its ~2020 parent district and retry. If geocode returns "
+        "status='ambiguous', never silently guess — show the ranked candidates to the user. "
         "Use list_tehsils(state, district?) to discover all Pan-India tehsil names and "
         "dataset availability flags, or get_admin_details_by_latlon for coordinates. "
         "For river basin or sub-basin queries, use list_basins (catalog of all India-WRIS basins "
@@ -135,6 +145,9 @@ async def call_public_api(
     get_villageid_by_latlon, get_waterbodies_by_latlon), pass latitude+longitude for a single
     point (GET) or points=[{"id": "p1", "latitude": ..., "longitude": ...}, ...] (up to 500
     points) to automatically send a batch POST JSON body.
+    For geocode (GET|POST), pass structured location fields (state, district, block_or_tehsil,
+    panchayat, village) or free-text query for a single lookup (GET), or locations=[...]
+    (up to 500 locations) for a batch POST JSON body.
     Use list_tehsils or get_dataset_coverage to discover Pan-India tehsils and
     dataset availability, list_basins and describe_basin for India-WRIS river basins and
     sub-basins, get_state_summary for state/district-wide tehsil rollups,

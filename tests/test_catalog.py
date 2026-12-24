@@ -130,9 +130,10 @@ async def test_describe_tehsil_data_and_kyl_include_allowed_values_units_and_leg
 @pytest.mark.asyncio
 async def test_catalog_count_waterbody_geometries_and_updated_fields():
     apis = public_apis()
-    assert len(apis) == 20
+    assert len(apis) == 21
     api_ids = {api.id for api in apis}
     assert {
+        "geocode",
         "list_tehsils",
         "list_basins",
         "describe_basin",
@@ -803,3 +804,128 @@ def test_openapi_sync_supports_dual_get_post_schema():
         "limit",
         "points",
     )
+
+
+@pytest.mark.asyncio
+async def test_geocode_dual_get_post_dispatch_and_validation():
+    geo = await describe_public_api("geocode")
+    assert geo["path"] == "/api/v2/geocode/"
+    assert geo["method"] == "GET|POST"
+    params_by_name = {p["name"]: p for p in geo["parameters"]}
+    assert list(params_by_name) == [
+        "state",
+        "district",
+        "block_or_tehsil",
+        "panchayat",
+        "village",
+        "query",
+        "limit",
+        "locations",
+    ]
+    assert params_by_name["locations"]["type"] == "array"
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "POST":
+            body = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "error_message": None,
+                    "data": {
+                        "total": len(body["locations"]),
+                        "resolved": len(body["locations"]),
+                        "ambiguous": 0,
+                        "partial": 0,
+                        "not_found": 0,
+                        "errors": 0,
+                        "results": [
+                            {
+                                "id": loc.get("id", str(idx)),
+                                "status": "exact",
+                                "candidates": [{"names": {"village": loc.get("village")}}],
+                            }
+                            for idx, loc in enumerate(body["locations"])
+                        ],
+                    },
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "error_message": None,
+                "data": {
+                    "status": "exact",
+                    "candidates": [
+                        {
+                            "score": 1.0,
+                            "codes": {"tehsil_soi_id": 3067, "village_lgd_code": 96173},
+                            "names": {
+                                "state": "Rajasthan",
+                                "district": "Bhilwara",
+                                "tehsil": "Mandalgarh",
+                                "village": "Barundni",
+                            },
+                            "representative_point": {"latitude": 25.160392, "longitude": 74.94348},
+                            "is_active": True,
+                        }
+                    ],
+                },
+            },
+        )
+
+    batch_payload = {
+        "locations": [
+            {
+                "id": "loc_1",
+                "state": "Rajasthan",
+                "district": "Bhilwara",
+                "block_or_tehsil": "Mandalgarh",
+                "village": "Barundni",
+            },
+            {"id": "loc_2", "query": "Birai Nawadih"},
+        ]
+    }
+    id_tok, out_tok = _set_test_identity()
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            set_http_client(client)
+            r_get = await call_api(
+                "geocode",
+                {
+                    "state": "Rajasthan",
+                    "district": "Bhilwara",
+                    "block_or_tehsil": "Mandalgarh",
+                    "village": "Barundni",
+                },
+            )
+            r_post = await call_api("geocode", batch_payload)
+            with pytest.raises(ValueError, match="Do not mix top-level location fields"):
+                await call_api(
+                    "geocode",
+                    {"state": "Rajasthan", "locations": batch_payload["locations"]},
+                )
+    finally:
+        set_http_client(None)
+        identity_var.reset(id_tok)
+        outcome_var.reset(out_tok)
+
+    assert len(seen) == 2
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/api/v2/geocode/"
+    assert dict(seen[0].url.params) == {
+        "state": "Rajasthan",
+        "district": "Bhilwara",
+        "block_or_tehsil": "Mandalgarh",
+        "village": "Barundni",
+    }
+    assert seen[1].method == "POST"
+    assert seen[1].url.path == "/api/v2/geocode/"
+    assert dict(seen[1].url.params) == {}
+    assert json.loads(seen[1].content.decode("utf-8")) == batch_payload
+    assert r_get["body"]["data"]["candidates"][0]["codes"]["village_lgd_code"] == 96173
+    assert r_post["body"]["data"]["total"] == 2

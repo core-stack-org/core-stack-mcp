@@ -225,6 +225,154 @@ _TREND_AND_FLAG_LEGENDS: dict[str, dict[str, str]] = {
 
 DEFAULT_PUBLIC_APIS: tuple[PublicAPI, ...] = (
     PublicAPI(
+        "geocode",
+        "/api/v2/geocode/",
+        "Resolve an Indian location (state, district, block/tehsil, Gram Panchayat, village) into "
+        "canonical CoRE Stack codes — SOI State/District/Tehsil IDs (~2020 SOI), Census 2011 and "
+        "LGD village codes, and LGD Gram Panchayat codes (LGD 01Apr2026) — plus a guaranteed-"
+        "interior representative_point (latitude, longitude) and is_active flag. Supports both "
+        "single GET lookup (parse the user's location into state, district, block_or_tehsil, "
+        "panchayat, village, filling as many fields as possible; or pass free-text query) and "
+        "batch POST lookup (locations=[...], up to 500 locations per call).",
+        (
+            "state",
+            "district",
+            "block_or_tehsil",
+            "panchayat",
+            "village",
+            "query",
+            "limit",
+            "locations",
+        ),
+        parameter_specs=(
+            ParameterSpec(
+                name="state",
+                type="string",
+                required=False,
+                description=(
+                    "State or UT name/abbreviation (e.g. 'Rajasthan', 'UP'). Fill as many of "
+                    "(state, district, block_or_tehsil, panchayat, village) as possible."
+                ),
+                example="Rajasthan",
+            ),
+            ParameterSpec(
+                name="district",
+                type="string",
+                required=False,
+                description=(
+                    "District name (Survey of India ~2020 boundaries; 743 districts). Common "
+                    "renames and many post-2020 LGD districts are aliased; if a newly carved "
+                    "post-2020 district returns 'district_unresolved', map it to its ~2020 "
+                    "parent district and retry."
+                ),
+                example="Bhilwara",
+            ),
+            ParameterSpec(
+                name="block_or_tehsil",
+                type="string",
+                required=False,
+                aliases=(("tehsil", "block_or_tehsil"), ("block", "block_or_tehsil")),
+                description="Tehsil, taluka, CD block, or mandal name.",
+                example="Mandalgarh",
+            ),
+            ParameterSpec(
+                name="panchayat",
+                type="string",
+                required=False,
+                aliases=(("gram_panchayat", "panchayat"),),
+                description="Gram Panchayat name (LGD 01Apr2026).",
+                example="Barundni",
+            ),
+            ParameterSpec(
+                name="village",
+                type="string",
+                required=False,
+                description=(
+                    "Village name (supports both Census 2011 and LGD spelling variants, "
+                    "e.g. 'Baroondni' or 'Barundni')."
+                ),
+                example="Barundni",
+            ),
+            ParameterSpec(
+                name="query",
+                type="string",
+                required=False,
+                description=(
+                    "Optional free-text fallback when structured fields are unavailable "
+                    "(e.g. 'Barundni, Mandalgarh, Bhilwara, Rajasthan'). Prefer filling the "
+                    "structured 5-tuple when calling via LLM."
+                ),
+                example="Barundni, Mandalgarh, Bhilwara, Rajasthan",
+            ),
+            ParameterSpec(
+                name="limit",
+                type="integer",
+                required=False,
+                description="Maximum ranked candidates returned per lookup (1-50, default 5).",
+                example=5,
+            ),
+            ParameterSpec(
+                name="locations",
+                type="array",
+                required=False,
+                description=(
+                    "List of 1 to 500 location objects for batch POST lookup: "
+                    "[{\"id\": \"row_1\", \"state\": \"Rajasthan\", \"district\": \"Bhilwara\", "
+                    "\"block_or_tehsil\": \"Mandalgarh\", \"village\": \"Barundni\"}, ...]. "
+                    "When locations is passed, the MCP server automatically sends a POST JSON body; "
+                    "do not combine with top-level state/district/block_or_tehsil/panchayat/village/query."
+                ),
+                example=[
+                    {
+                        "id": "loc_1",
+                        "state": "Rajasthan",
+                        "district": "Bhilwara",
+                        "block_or_tehsil": "Mandalgarh",
+                        "village": "Barundni",
+                    }
+                ],
+            ),
+        ),
+        example_call={
+            "api_id": "geocode",
+            "params": {
+                "state": "Rajasthan",
+                "district": "Bhilwara",
+                "block_or_tehsil": "Mandalgarh",
+                "village": "Barundni",
+            },
+        },
+        response_summary=(
+            "v2 envelope {status, error_message, request, data}: single GET returns data.status "
+            "(exact|confident|ambiguous|partial_match|not_found), data.requested_level, "
+            "data.matched_level, data.warnings, ranked data.candidates (each with score, level, "
+            "codes {state_soi_id, district_soi_id, tehsil_soi_id, panchayat_lgd_code, "
+            "village_census_2011_code, village_lgd_code}, canonical names, guaranteed-interior "
+            "representative_point {latitude, longitude, source}, and is_active), and "
+            "data.dataset_provenance. Batch POST (locations=[...]) returns data.total, "
+            "data.resolved, data.ambiguous, data.partial, data.not_found, data.errors, and "
+            "ordered data.results."
+        ),
+        response_fields={
+            "status": "resolution status: exact | confident | ambiguous | partial_match | not_found",
+            "candidates": "ranked list of matched locations with score, level, codes, names, representative_point, field_scores, and is_active",
+            "codes": "canonical SOI IDs (state_soi_id, district_soi_id, tehsil_soi_id), LGD codes (panchayat_lgd_code, village_lgd_code), and Census 2011 codes (village_census_2011_code)",
+            "names": "canonical CoRE Stack names (state, district, tehsil, panchayat, village) ready to pass to get_tehsil_data and other routes",
+            "representative_point": "guaranteed-interior WGS84 {latitude, longitude, source} ready to pass to get_mwsid_by_latlon or get_waterbodies_by_latlon",
+            "is_active": "boolean indicating whether CoRE Stack app/KYL datasets are active for the matched tehsil",
+            "warnings": "list of scope-widening or unresolved-level notices (e.g. district_unresolved for post-2020 districts)",
+            "dataset_provenance": "exact vintages: SOI ~2020 (743 districts / 4,661 tehsils), Census of India 2011, and LGD GP Mapping 01Apr2026",
+        },
+        notes=(
+            "Parse the user's location into (state, district, block_or_tehsil, panchayat, village), filling as many fields as possible and omitting unknown fields.",
+            "Dataset vintages: State/District/Tehsil from Survey of India ~2020 (743 districts, 4,661 tehsils); Villages from Census 2011 + LGD 01Apr2026; Gram Panchayats from LGD 01Apr2026.",
+            "New (post-2020) districts: if a user names a district carved after ~2020 and lookup flags 'district_unresolved', map it to its ~2020 predecessor district first and retry (or omit district while passing state + block_or_tehsil + village).",
+            "Ambiguous results: when data.status is 'ambiguous', never silently pick candidates[0] — ask the user to clarify or narrow by tehsil/panchayat.",
+            "Chain returned names (state, district, tehsil) into get_tehsil_data / get_village_geometries, and chain representative_point (latitude, longitude) into get_mwsid_by_latlon / get_waterbodies_by_latlon.",
+        ),
+        method="GET|POST",
+    ),
+    PublicAPI(
         "list_tehsils",
         "/api/v2/list_tehsils/",
         "List every SOI tehsil in a state (or district) with its ID, micro-watershed count, "
